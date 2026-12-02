@@ -1,0 +1,61 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+**/.venv/
+**/venv/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# IDEs and editors
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Operating systems
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs
+*.log
+logs/
+
+# Databases
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Test and tooling caches
+.deepeval/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+__pycache__/
+coverage/
+htmlcov/
+*.coverage
+
+# Frontend
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+
+# Local evaluation data and ad-hoc scripts
+evalsuite_complete_results.json
+evalsuite_complete_results.md
+testinggg_last.py
