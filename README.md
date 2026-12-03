@@ -9,11 +9,24 @@ Choosing a language model for an application requires more than checking one ans
 ## Key features
 
 - Organize projects, upload CSV evaluation datasets, and configure multiple models.
+- Select any non-empty subset of the backend's supported evaluation metrics for each run.
 - Execute the same test cases across models and persist responses and request metadata.
 - Evaluate generated responses with DeepEval quality and context-dependent metrics, and calculate classification metrics from labels.
-- Review run-level metrics, performance and cost aggregates, per-case comparisons, and dashboard insights.
-- Request deterministic, evidence-based model recommendations from a completed evaluation without rerunning generation or evaluation.
-- Represent missing, failed, pending, and not-applicable evidence explicitly; costs are only reported when calculable from recorded usage and configured pricing.
+- Review run-level metrics, performance and cost aggregates, per-case comparisons, dashboard insights, and recommendation evidence.
+- Request deterministic recommendations from a completed evaluation without rerunning generation or metric evaluation.
+- Represent missing, failed, pending, and not-applicable evidence explicitly; unknown pricing is never assumed to be zero.
+
+## Documentation
+
+- [Project overview](docs/project-overview.md)
+- [Local Windows development setup](docs/setup/local-development.md)
+- [API reference](docs/api-reference.md)
+- [High-level architecture](docs/architecture/high-level-architecture.md)
+- [Backend architecture](docs/architecture/backend-architecture.md)
+- [Frontend architecture](docs/architecture/frontend-architecture.md)
+- [Evaluation workflow](docs/architecture/evaluation-workflow.md)
+- [Model execution flow](docs/architecture/model-execution-flow.md)
+- [Database ERD](docs/architecture/database-erd.md)
 
 ## Architecture
 
@@ -41,6 +54,7 @@ EvalSuite/
 │   │   ├── __init__.py
 │   │   ├── config.py
 │   │   ├── database.py
+│   │   ├── evaluation_metrics.py
 │   │   ├── main.py
 │   │   ├── models/
 │   │   │   ├── __init__.py
@@ -69,15 +83,17 @@ EvalSuite/
 │   │   │   └── projects.py
 │   │   ├── services/
 │   │   │   ├── __init__.py
-│   │   │   ├── llm.py
+│   │   │   ├── classification_metrics.py
+│   │   │   ├── credentials.py
 │   │   │   ├── dashboard_insights.py
 │   │   │   ├── deepeval_adapter.py
 │   │   │   ├── evaluation_engine.py
 │   │   │   ├── evaluation_orchestrator.py
 │   │   │   ├── evaluation_run_factory.py
+│   │   │   ├── llm.py
 │   │   │   ├── model_comparison.py
 │   │   │   ├── model_runner.py
-│   │   │   ├── classification_metrics.py
+│   │   │   ├── pricing.py
 │   │   │   ├── recommendation_engine.py
 │   │   │   └── run_metrics_aggregator.py
 │   │   └── schemas/
@@ -102,6 +118,7 @@ EvalSuite/
 │   │   ├── test_llm_integration.py
 │   │   ├── test_model_runner.py
 │   │   ├── test_classification_metrics.py
+│   │   ├── test_pricing.py
 │   │   ├── test_run_metrics_aggregator.py
 │   │   └── test_recommendation_engine.py
 │   ├── .env.example
@@ -123,6 +140,11 @@ EvalSuite/
 │   └── vite.config.ts
 ├── sample_data/
 │   └── customer_support_eval.csv
+├── docs/
+│   ├── architecture/
+│   ├── screenshots/
+│   ├── setup/
+│   └── project-overview.md
 ├── .gitignore
 └── README.md
 ```
@@ -173,7 +195,7 @@ Model A and Model B credentials are entered in the Model Registry. The backend e
 
 Copy the generated value into the ignored `backend/.env` as `MODEL_CREDENTIAL_ENCRYPTION_KEY=...`. Keep this key private and stable: changing or losing it makes already-stored model keys unreadable. For deployments, inject it through the deployment secret mechanism and use HTTPS. The model API key is sent to LiteLLM only for that model's connection test or execution. Custom OpenAI-compatible endpoints can be set per model in the registry.
 
-The evaluation judge remains separate from Model Registry credentials. For an OpenAI-compatible judge provider, configure `EVALUATION_JUDGE_MODEL`, `OPENAI_API_KEY`, and `OPENAI_API_BASE` in the ignored `backend/.env`; LiteLLM uses these backend-only settings for DeepEval's Answer Relevancy and GEval Correctness metrics. A model key entered in the registry is never used for the judge. Never put provider credentials in `.env.example`, frontend code, model parameters, or committed files. `LLM_REQUEST_TIMEOUT_SECONDS` defaults to 30 seconds.
+The evaluation judge remains separate from Model Registry credentials. Configure `EVALUATION_JUDGE_MODEL` and the matching LiteLLM provider credentials in the ignored `backend/.env`; the example includes OpenAI-compatible and OpenRouter settings. The judge is used by DeepEval's Answer Relevancy, Correctness, and Completeness metrics. A model key entered in the registry is never used for the judge. Never put provider credentials in `.env.example`, frontend code, model parameters, or committed files. `LLM_REQUEST_TIMEOUT_SECONDS` defaults to 30 seconds.
 
 LLM requests are throttled in-process and HTTP 429 responses use bounded exponential backoff. These settings can be overridden in `backend/.env` or the deployment environment:
 
@@ -215,7 +237,7 @@ The upload and dataset endpoints are available in Swagger at `/docs`.
 
 Model configurations are project-scoped and store a display name, provider, LiteLLM model identifier, optional API base URL, and generic JSON parameters. A supplied model API key is encrypted before it is stored. API responses expose only whether a per-model key is configured; they never return the key or its encrypted form. Configure `MODEL_CREDENTIAL_ENCRYPTION_KEY` as described above before saving a model key. When no per-model key is supplied, LiteLLM may use provider credentials configured in the backend environment.
 
-Optional `input_token_price` and `output_token_price` fields configure cost rates per million tokens. `currency` is a three-letter uppercase code and defaults to `USD`. Pricing is snapshotted for each run. Costs are left unavailable when token usage or either price is missing; costs in different currencies are reported separately without conversion.
+Optional `input_token_price` and `output_token_price` fields configure custom rates per million tokens; `currency` is a three-letter uppercase code and defaults to `USD`. For each model, pricing is resolved from configured rates, verified OpenRouter `:free` variants, or LiteLLM's bundled model catalog, and the source/rates are snapshotted for that run. Provider-reported request totals are used when available in USD. Cost states distinguish `available`, verified `free`, `missing_data`, and `not_applicable`; unknown pricing is never assumed to be zero. Different currencies are reported separately without conversion. See [token usage and pricing](docs/project-overview.md#token-usage-and-pricing) for details.
 
 - `POST /projects/{project_id}/model-configs` — add a configuration to a project.
 - `GET /projects/{project_id}/model-configs` — list a project's configurations.
@@ -234,7 +256,7 @@ Configure `model_identifier` using the provider's model ID. For `provider=openai
 Run the automated regression and evaluation tests from `backend/`:
 
 ```powershell
-python -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
 ## Model Runner
@@ -244,11 +266,12 @@ Start a run with `POST /projects/{project_id}/evaluation-runs` and a JSON body c
 ```json
 {
   "dataset_id": 1,
-  "model_config_ids": [1, 2]
+  "model_config_ids": [1, 2],
+  "metric_names": ["answer_relevancy", "correctness"]
 }
 ```
 
-The endpoint returns `202 Accepted` with a pending run. The backend then executes each model/test-case pair sequentially in an in-process background task using the Phase 6 LiteLLM service. Progress is available from `GET /evaluation-runs/{run_id}`; that response includes per-model execution status and counts. Use `GET /projects/{project_id}/evaluation-runs` to list runs, `GET /evaluation-runs/{run_id}/model-executions/{model_execution_id}` for a model execution, and `GET /evaluation-runs/{run_id}/results` for generated results. Results support optional `model_execution_id` and `test_case_id` filters and `limit`/`offset` pagination.
+`metric_names` accepts any non-empty, duplicate-free subset of the six supported metrics and defaults to all supported metrics when omitted. The backend validates metric names and required dataset fields before creating the run. The endpoint returns `202 Accepted` with a pending run. The backend then executes each model/test-case pair sequentially in an in-process background task using LiteLLM. Progress is available from `GET /evaluation-runs/{run_id}`; that response includes per-model execution status and counts. Use `GET /projects/{project_id}/evaluation-runs` to list runs, `GET /evaluation-runs/{run_id}/model-executions/{model_execution_id}` for a model execution, and `GET /evaluation-runs/{run_id}/results` for generated results. Results support optional `model_execution_id` and `test_case_id` filters and `limit`/`offset` pagination.
 
 Once execution ends, the backend persists per-model latency, token usage, success/failure, classification, and cost aggregates. The results endpoint includes each request's cost and its availability status.
 
@@ -260,21 +283,32 @@ Execution is sequential, with a process-local lock allowing only one run to call
 
 Start evaluation for a terminal model run with `POST /evaluation-runs/{run_id}/evaluations`. The API returns `202 Accepted` with a job ID; `GET /evaluations/{evaluation_id}` reports status and progress. Fetch paginated per-response results from `GET /evaluations/{evaluation_id}/results`, or one response's metrics from `GET /evaluations/{evaluation_id}/results/{execution_result_id}`. `GET /evaluations/{evaluation_id}/summary` returns average scores and scored, not-applicable, missing-data, skipped, and failed counts by metric.
 
-The engine evaluates successful model responses using Answer Relevancy, reference-based Correctness and Completeness, Faithfulness, Hallucination Detection, and Contextual Recall. Completeness uses a reference-grounded GEval rubric. Faithfulness and Hallucination Detection require context; Contextual Recall requires both context and an expected output. Classification metrics are computed from ground-truth labels and exact normalized model-output labels only; free-form text is never guessed as a label. Binary averages require an explicit positive label, while micro, macro, and weighted averages are reported where applicable. Confusion matrices include a distinct invalid-prediction column.
+The engine evaluates successful model responses using only the metrics selected in the run snapshot. The six supported metrics are Answer Relevancy, reference-based Correctness and Completeness, Faithfulness, Hallucination Detection, and Contextual Recall. The API rejects an empty selection, duplicate names, and unsupported names; it also validates required dataset fields before starting the full workflow. Completeness uses a reference-grounded GEval rubric. Faithfulness and Hallucination Detection require context; Contextual Recall requires both context and an expected output. Classification metrics are computed independently from ground-truth labels and exact normalized model-output labels; free-form text is never guessed as a label. Binary averages require an explicit positive label, while micro, macro, and weighted averages are reported where applicable. Confusion matrices include a distinct invalid-prediction column. Unselected metrics are not created or counted as missing or failed.
+
+| Metric | Required dataset information | Description |
+| --- | --- | --- |
+| Answer Relevancy | Input and generated response | Measures whether the response addresses the user's input. |
+| Correctness | Expected output and generated response | Evaluates the response against the reference answer. |
+| Completeness | Expected output and generated response | Checks reference-grounded coverage of the expected answer. |
+| Faithfulness | Context and generated response | Measures whether claims are supported by the supplied context. |
+| Hallucination Detection | Context and generated response | Checks for claims unsupported by the supplied context. |
+| Contextual Recall | Context, expected output, and generated response | Measures how much of the reference answer is supported by context. |
+
+The Evaluations page selects all six metrics by default and provides individual selection, **Select All**, and **Clear All** controls. Users can run any non-empty subset; unselected metrics are not expected results.
 
 Evaluation job statuses are `pending`, `running`, `completed`, `completed_with_failures`, and `failed`. Metric outcomes distinguish `completed`, `not_applicable`, `missing_data`, legacy `skipped`, and `failed`; missing values are never represented as zero. Failures are recorded per metric and do not stop remaining work. Evaluations use in-process FastAPI background tasks and are sequential to limit provider concurrency and SQLite contention; active jobs are not durable across backend restarts or coordinated across multiple worker processes.
 
 The automated tests mock both model generation and metric calls, so they do not require judge credentials or provider credits:
 
 ```powershell
-python -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
 ## Model comparison
 
-`GET /evaluations/{evaluation_id}/comparison` returns model-level averages for each supported quality metric, persisted classification/performance/cost aggregates, score and availability counts, and total cost grouped by currency. `GET /evaluations/{evaluation_id}/comparison/test-cases` returns paginated side-by-side responses, metric states, and per-request costs; optionally filter with `test_case_id` and `metric_name`.
+`GET /evaluations/{evaluation_id}/comparison` returns model-level averages for the metrics selected for that run, persisted classification/performance/cost aggregates, score and availability counts, and total cost grouped by currency. `GET /evaluations/{evaluation_id}/comparison/test-cases` returns paginated side-by-side responses, selected metric states, and per-request costs; optionally filter with `test_case_id` and `metric_name`.
 
-Comparison is calculated from one EvaluationJob and its EvaluationRun, so repeated evaluation attempts are not mixed. Averages include only completed metric results with a score; unavailable, missing-data, failed, pending, and legacy skipped results are excluded and reported separately. Generation failures are reported separately from evaluation-metric failures. The existing per-metric winner output remains limited to Answer Relevancy and Correctness; no new ranking, overall winner, or combined score is produced.
+Comparison is calculated from one EvaluationJob and its EvaluationRun, so repeated evaluation attempts are not mixed. Averages include only completed metric results with a score; unavailable, missing-data, failed, pending, and legacy skipped results are excluded and reported separately. Generation failures are reported separately from evaluation-metric failures. The existing per-metric winner output is limited to Answer Relevancy and Correctness when selected; no overall winner or combined score is produced. Unselected metrics are not included in comparison coverage.
 
 Comparison is available after the EvaluationJob reaches a terminal status. `ready` indicates score data with no generation/metric failures or missing results; `partial` indicates some such failures or missing results; `no_scores` means no scores are available. Missing expected outputs are counted as skipped correctness results and do not by themselves make the comparison partial.
 
@@ -285,7 +319,7 @@ Comparison is available after the EvaluationJob reaches a terminal status. `read
 The response includes:
 
 - Counts for projects, datasets, configured models, and evaluation runs, with completed, partially completed, running, pending, and failed run statuses kept distinct.
-- Global per-metric averages and scored, skipped, failed, pending, and completed-without-score counts. Only completed metric results with non-null scores contribute to averages; missing scores are never treated as zero.
+- Global per-metric averages and scored, skipped, failed, pending, and completed-without-score counts derived from persisted results. Runs contribute results only for their selected metrics; only completed metric results with non-null scores contribute to averages, and missing scores are never treated as zero.
 - Daily run-creation counts and scored metric averages for the last 30 days. Dates with no records are omitted; charts do not synthesize history.
 - Recent evaluations with their project, dataset, models, run/evaluation statuses, and available orchestration link.
 - The latest terminal evaluation's existing model-comparison response, including per-metric winners/ties and failure/sample counts. No overall model score is calculated.
@@ -300,11 +334,12 @@ Start the full Dataset → Model Execution → Evaluation → Metrics → Model 
 ```json
 {
   "dataset_id": 1,
-  "model_config_ids": [1, 2]
+  "model_config_ids": [1, 2],
+  "metric_names": ["answer_relevancy", "correctness"]
 }
 ```
 
-The API returns `202 Accepted` with an orchestration ID. Poll `GET /evaluation-orchestrations/{orchestration_id}` for persisted stage and progress information. Once the workflow is terminal, `GET /evaluation-orchestrations/{orchestration_id}/results` returns the execution run, evaluation job (if any), and the Phase 9 model comparison summary. Individual generated responses and metric results remain available through the existing Model Runner and Evaluation Engine APIs using the returned run and evaluation IDs.
+The API returns `202 Accepted` with an orchestration ID. Poll `GET /evaluation-orchestrations/{orchestration_id}` for persisted stage and progress information. Once the workflow is terminal, `GET /evaluation-orchestrations/{orchestration_id}/results` returns the execution run, evaluation job (if any), and the model comparison summary. Individual generated responses and metric results remain available through the existing Model Runner and Evaluation Engine APIs using the returned run and evaluation IDs. The selected metric snapshot is retained with the run and drives summaries, comparison coverage, and recommendation evidence.
 
 The orchestration statuses are `pending` → `running` → `evaluation_running` → `completed`, `partially_completed`, or `failed`. The current stage is `pending`, `execution`, `evaluation`, `completed`, or `failed`; comparison is calculated from persisted evaluation data on request rather than run as a separate background stage. `completed` requires successful model execution and evaluation. `partially_completed` means some generation or evaluation work failed but usable results were preserved. If no model responses succeeded, evaluation is skipped and the workflow ends as `failed`. Provider and metric errors remain available on their existing execution/evaluation records; orchestration-level error fields are reserved for workflow-level failures and contain sanitized messages.
 
@@ -322,15 +357,15 @@ The React frontend provides these routes:
 - `/projects` and `/projects/{id}` — project listing, create, update, delete (the backend rejects deletion when dependent resources exist), and project resources.
 - `/datasets` and `/datasets/{id}` — project-scoped UTF-8 CSV upload, dataset metadata, and read-only test cases. CSV files must contain a non-empty `input` column; `expected_output` is optional.
 - `/models` — project-scoped model configuration create, edit, delete, and an explicitly confirmed provider connection test. The test makes a real provider request and may incur charges.
-- `/evaluations` — start an orchestration by selecting one project dataset and one or more configured models.
+- `/evaluations` — start an orchestration by selecting one project dataset, one or more configured models, and any supported subset of evaluation metrics.
 - `/evaluations/{orchestration_id}` — poll persisted workflow status and execution/evaluation progress.
 - `/evaluations/{orchestration_id}/results` — workflow results, model-level metric summaries, and classification/performance/cost aggregates.
 - `/evaluations/jobs/{evaluation_id}/{run_id}` — direct evaluation-job status, progress, metric summaries, and execution records for runs not associated with an orchestration.
 - `/comparisons` and `/comparisons/{orchestration_id}` — browser-tracked workflows, metric status counts, existing Answer Relevancy/Correctness winners, aggregate performance/cost, and paginated per-test-case comparisons.
 
-The UI integrates with the existing FastAPI contracts and does not create fake dashboard data, expose credential entry/storage, or calculate a combined overall model score. Test cases are view-only because the backend does not currently expose test-case mutation endpoints. Local Vite development proxies `/api/*` to `http://127.0.0.1:8000`; this does not require changing backend CORS settings. For a separately hosted frontend, configure an appropriate `VITE_API_BASE_URL` and allow that origin in the backend deployment.
+The UI integrates with the existing FastAPI contracts and does not create fake dashboard data or calculate a combined overall model score. Model registry forms accept credentials, but the backend encrypts saved keys and never returns them in API responses. Test cases are view-only because the backend does not currently expose test-case mutation endpoints. Local Vite development proxies `/api/*` to `http://127.0.0.1:8000`; this does not require changing backend CORS settings. For a separately hosted frontend, configure an appropriate `VITE_API_BASE_URL` and allow that origin in the backend deployment.
 
-The backend also exposes `GET /evaluations/{evaluation_id}/recommendations`, which compares persisted evidence for one terminal evaluation job. Recommendations are deterministic, show trade-offs and exclusions, and do not invoke model providers or metric judges. This API feature is not displayed in the frontend.
+The backend also exposes `GET /evaluations/{evaluation_id}/recommendations`, which compares persisted evidence for one terminal evaluation job. Recommendations are deterministic, show trade-offs and exclusions, and do not invoke model providers or metric judges. The orchestration results page displays recommendation categories and their evidence; which categories can be evaluated depends on selected metric evidence and availability of cost/performance data.
 
 The dashboard's recent evaluations and activity are read from persisted backend records, not browser-local tracking. The Comparisons index retains browser-local workflow shortcuts because the backend has no global orchestration-list endpoint; clearing browser storage removes those shortcuts but does not delete server records. Evaluation progress is fetched from persisted backend records. As documented above, active workflows use in-process FastAPI background tasks and may be interrupted by a backend restart.
 
@@ -351,6 +386,8 @@ Open the Vite URL printed in the terminal (normally `http://localhost:5173`). Th
 npm run build
 ```
 
+`npm ci` and copying `.env.example` are first-time setup steps; subsequent starts only need `npm run dev`. See [local development setup](docs/setup/local-development.md) for the separated setup and startup commands.
+
 ## End-to-end reliability tests (Phase 13)
 
 The backend integration suite uses an isolated in-memory SQLite database and deterministic model/metric fixtures. `test_end_to_end_workflow.py` exercises project creation, CSV upload and validation, model configuration and mocked connection tests, orchestration, persisted execution/evaluation records, partial failures, model and test-case comparisons, and dashboard insights without paid provider calls. Existing phase tests cover additional invalid IDs, request validation, provider error mapping, and orchestration failure cases.
@@ -358,7 +395,7 @@ The backend integration suite uses an isolated in-memory SQLite database and det
 Run the backend regression suite from `backend/`:
 
 ```powershell
-python -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
 Run the frontend type check and production build from `frontend/`:
@@ -371,9 +408,71 @@ FastAPI `BackgroundTasks` remain process-local: work can be interrupted by a res
 
 ## API endpoints
 
-With the server running, open:
+For request schemas, parameters, responses, and errors, see the [API reference](docs/api-reference.md). With the server running, open:
 
 - Root: [http://127.0.0.1:8000/](http://127.0.0.1:8000/) — returns a welcome message and running status.
 - Health check: [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health) — returns a healthy status.
 - Swagger UI: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 - ReDoc: [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc)
+
+## Application screenshots
+
+These screenshots are from the supplied EvalSuite application captures. They show existing UI states and results; they do not represent fabricated or newly run evaluations.
+No screenshots were supplied for project setup, dataset upload, the model registry, metric selection, or live execution progress, so those pages are not illustrated here.
+
+### Dashboard
+
+Overview of persisted activity and dashboard insights.
+
+![EvalSuite dashboard](docs/screenshots/dashboard.png)
+
+The lower dashboard view shows recent activity and additional summary content.
+
+![EvalSuite dashboard activity](docs/screenshots/dashboard-activity.png)
+
+### Evaluation results
+
+Run-level summary and recommendation overview.
+
+![Evaluation results](docs/screenshots/evaluation-results.png)
+
+Model-level metrics and result aggregates.
+
+![Evaluation model details](docs/screenshots/evaluation-model-details.png)
+
+Recommendation categories and their supporting evidence.
+
+![Recommendation results](docs/screenshots/recommendations.png)
+
+### Model comparisons
+
+Model-level comparisons.
+
+![Model comparison](docs/screenshots/model-comparison.png)
+
+Side-by-side test-case responses and metrics.
+
+![Test-case comparison](docs/screenshots/test-case-comparison.png)
+
+## Example workflow
+
+1. Create a project and upload a UTF-8 CSV dataset with an `input` column; add `expected_output` and `context` when needed by the selected metrics.
+2. Register the target models and configure their provider credentials or endpoints.
+3. In **Evaluations**, select the dataset, models, and desired metric subset. The backend validates metric support and dataset requirements.
+4. Follow execution and evaluation progress, then review generated responses, selected metric scores, comparison evidence, cost states, and recommendations.
+
+See the [local setup guide](docs/setup/local-development.md) to start the application and [API reference](docs/api-reference.md) for programmatic use.
+
+## Current limitations and future work
+
+- Evaluation and orchestration jobs use in-process background tasks; a backend restart can interrupt active work, and multiple backend processes do not share their locks or throttling state.
+- The application uses SQLite by default and initializes/updates the local schema at startup; a separate migration workflow is not currently provided.
+- Live model connection tests, generation, and judge evaluations make provider requests and can incur charges. The automated test suite mocks provider calls.
+- Pricing is only comparable when known rates use the same currency; the application does not convert currencies.
+- The frontend does not expose test-case editing, workflow cancellation, or a combined overall model score.
+
+Potential follow-up work includes durable job processing and restart recovery, multi-worker coordination, explicit database migrations, test-case editing, and configurable cross-currency cost reporting.
+
+## Contributing and license
+
+Contributions should preserve the existing backend/frontend contracts and add focused tests for behavior changes. No license file is currently included in this repository; do not assume usage rights beyond the repository's applicable terms.
