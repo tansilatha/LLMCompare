@@ -206,6 +206,7 @@ class EndToEndWorkflowApiTests(TestCase):
             json={
                 "dataset_id": dataset_id,
                 "model_config_ids": model_ids,
+                "metric_names": ["answer_relevancy"],
             },
         )
         self.assertEqual(accepted.status_code, 202, accepted.text)
@@ -218,6 +219,7 @@ class EndToEndWorkflowApiTests(TestCase):
         run = run_response.json()
         self.assertEqual(run["total_models"], 2)
         self.assertEqual(run["total_executions"], 4)
+        self.assertEqual(run["metric_names"], ["answer_relevancy"])
         self.assertEqual(run["status"], "completed_with_failures")
         self.assertEqual(run["completed_executions"], 4)
         self.assertEqual(run["failed_executions"], 1)
@@ -267,7 +269,7 @@ class EndToEndWorkflowApiTests(TestCase):
         ]
         self.assertIn("completed", [metric["status"] for metric in metric_outcomes])
         self.assertIn("failed", [metric["status"] for metric in metric_outcomes])
-        self.assertIn("missing_data", [metric["status"] for metric in metric_outcomes])
+        self.assertNotIn("correctness", [metric["metric_name"] for metric in metric_outcomes])
         failed_metric = next(
             metric for metric in metric_outcomes if metric["status"] == "failed"
         )
@@ -284,8 +286,7 @@ class EndToEndWorkflowApiTests(TestCase):
         }
         self.assertEqual(summary_metrics["answer_relevancy"]["scored_responses"], 2)
         self.assertEqual(summary_metrics["answer_relevancy"]["failed_responses"], 1)
-        self.assertEqual(summary_metrics["correctness"]["scored_responses"], 2)
-        self.assertEqual(summary_metrics["correctness"]["missing_data_responses"], 1)
+        self.assertEqual(set(summary_metrics), {"answer_relevancy"})
 
         comparison_response = self.client.get(
             f"/evaluations/{evaluation_id}/comparison"
@@ -298,10 +299,7 @@ class EndToEndWorkflowApiTests(TestCase):
             comparison["best_by_metric"]["answer_relevancy"]["model_execution_ids"],
             [run["model_executions"][0]["id"]],
         )
-        self.assertEqual(
-            comparison["best_by_metric"]["correctness"]["model_execution_ids"],
-            [run["model_executions"][1]["id"]],
-        )
+        self.assertEqual(set(comparison["best_by_metric"]), {"answer_relevancy"})
 
         case_comparison = self.client.get(
             f"/evaluations/{evaluation_id}/comparison/test-cases",
@@ -315,12 +313,12 @@ class EndToEndWorkflowApiTests(TestCase):
             [model["execution_status"] for model in second_case["models"]],
             ["succeeded", "failed"],
         )
-        alpha_correctness = next(
+        alpha_relevancy = next(
             metric
             for metric in second_case["models"][0]["metrics"]
-            if metric["metric_name"] == "correctness"
+            if metric["metric_name"] == "answer_relevancy"
         )
-        self.assertEqual(alpha_correctness["status"], "missing_data")
+        self.assertEqual(alpha_relevancy["status"], "completed")
 
         workflow_results = self.client.get(
             f"/evaluation-orchestrations/{orchestration_id}/results"
@@ -338,6 +336,28 @@ class EndToEndWorkflowApiTests(TestCase):
         dashboard_response = self.client.get("/dashboard/insights")
         self.assertEqual(dashboard_response.status_code, 200)
         dashboard = dashboard_response.json()
+        dashboard_metrics = {
+            metric["metric_name"]: metric for metric in dashboard["metrics"]
+        }
+        self.assertEqual(
+            dashboard_metrics["answer_relevancy"]["scored_results"],
+            2,
+        )
+        for metric_name in (
+            "correctness",
+            "completeness",
+            "faithfulness",
+            "hallucination_detection",
+            "contextual_recall",
+        ):
+            with self.subTest(unselected_metric=metric_name):
+                self.assertEqual(dashboard_metrics[metric_name]["scored_results"], 0)
+                self.assertEqual(dashboard_metrics[metric_name]["failed_results"], 0)
+                self.assertEqual(dashboard_metrics[metric_name]["pending_results"], 0)
+                self.assertEqual(
+                    dashboard_metrics[metric_name]["missing_score_results"],
+                    0,
+                )
         self.assertEqual(dashboard["overview"]["total_projects"], 1)
         self.assertEqual(dashboard["overview"]["total_datasets"], 1)
         self.assertEqual(dashboard["overview"]["total_configured_models"], 2)

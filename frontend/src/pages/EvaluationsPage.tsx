@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, Check, CirclePlay, Database, Layers3, LoaderCircle, Sparkles } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
-import type { Dataset, ModelConfig, Project } from "../api/types";
+import type { Dataset, EvaluationMetric, ModelConfig, Project } from "../api/types";
 import { Button, EmptyState, ErrorState, Field, LoadingState, PageHeader } from "../components/ui";
 import { useToast } from "../context/ToastContext";
 import { trackWorkflow } from "../lib/recent-workflows";
@@ -15,10 +15,13 @@ export function EvaluationsPage() {
   const [projectId, setProjectId] = useState(searchParams.get("project") ?? "");
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [models, setModels] = useState<ModelConfig[]>([]);
+  const [evaluationMetrics, setEvaluationMetrics] = useState<EvaluationMetric[] | null>(null);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
   const [resourcesLoading, setResourcesLoading] = useState(false);
   const [resourcesError, setResourcesError] = useState<string | null>(null);
   const [datasetId, setDatasetId] = useState("");
   const [selectedModels, setSelectedModels] = useState<number[]>([]);
+  const [selectedMetricNames, setSelectedMetricNames] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const { notify } = useToast();
@@ -30,6 +33,26 @@ export function EvaluationsPage() {
       setProjects(items);
       if (!projectId && items.length) setProjectId(String(items[0].id));
     }).catch((reason: unknown) => active && setProjectError(reason instanceof Error ? reason.message : "Unable to load projects."));
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void api.listEvaluationMetrics()
+      .then((items) => {
+        if (!active) return;
+        setEvaluationMetrics(items);
+        setSelectedMetricNames(items.map((metric) => metric.name));
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          setMetricsError(
+            reason instanceof Error
+              ? reason.message
+              : "Unable to load evaluation metrics.",
+          );
+        }
+      });
     return () => { active = false; };
   }, []);
 
@@ -61,15 +84,22 @@ export function EvaluationsPage() {
     setSelectedModels((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   }
 
+  function toggleMetric(name: string) {
+    setSelectedMetricNames((current) => current.includes(name)
+      ? current.filter((value) => value !== name)
+      : [...current, name]);
+  }
+
   async function startEvaluation(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!projectId || !datasetId || selectedModels.length === 0) return;
+    if (!projectId || !datasetId || selectedModels.length === 0 || selectedMetricNames.length === 0) return;
     setStarting(true);
     setStartError(null);
     try {
       const workflow = await api.startOrchestration(Number(projectId), {
         dataset_id: Number(datasetId),
         model_config_ids: selectedModels,
+        metric_names: selectedMetricNames,
       });
       const projectName = projects?.find((project) => project.id === Number(projectId))?.name ?? `Project #${projectId}`;
       try {
@@ -141,11 +171,57 @@ export function EvaluationsPage() {
             )}
           </section>
 
+          <section className="panel builder-panel">
+            <div className="builder-step"><span>04</span><div><h2>Select Evaluation Metrics</h2><p>Choose the metrics to run for each successful model response.</p></div></div>
+            {metricsError ? <ErrorState message={metricsError} /> : evaluationMetrics === null ? <LoadingState label="Loading evaluation metrics…" /> : (
+              <>
+                <div className="builder-actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="small-button"
+                    onClick={() => setSelectedMetricNames(evaluationMetrics.map((metric) => metric.name))}
+                  >
+                    Select All
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="small-button"
+                    onClick={() => setSelectedMetricNames([])}
+                  >
+                    Clear All
+                  </Button>
+                </div>
+                <div className="choice-grid">
+                  {evaluationMetrics.map((metric) => {
+                    const checked = selectedMetricNames.includes(metric.name);
+                    return (
+                      <label className={`choice-card metric-choice-card ${checked ? "choice-card-selected" : ""}`} key={metric.name}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleMetric(metric.name)}
+                        />
+                        <span className="choice-copy">
+                          <strong>{metric.label}</strong>
+                          <small>{metric.description}</small>
+                        </span>
+                        <span className="choice-check"><Check size={14} /></span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {selectedMetricNames.length === 0 && <p role="status">Choose at least one evaluation metric to start.</p>}
+              </>
+            )}
+          </section>
+
           <aside className="evaluation-notice"><Sparkles size={17} /><span>EvalSuite runs generation and evaluation sequentially. Provider calls and judge usage may incur charges.</span></aside>
           {startError && <ErrorState message={startError} />}
           <div className="builder-submit">
-            <div><strong>{selectedModels.length} model{selectedModels.length === 1 ? "" : "s"} selected</strong><span>{datasetId ? datasets.find((dataset) => String(dataset.id) === datasetId)?.test_case_count ?? 0 : 0} test cases · same input set per model</span></div>
-            <Button disabled={starting || resourcesLoading || !projectId || !datasetId || !selectedModels.length}>
+            <div><strong>{selectedModels.length} model{selectedModels.length === 1 ? "" : "s"} selected</strong><span>{datasetId ? datasets.find((dataset) => String(dataset.id) === datasetId)?.test_case_count ?? 0 : 0} test cases · {selectedMetricNames.length} metrics selected</span></div>
+            <Button disabled={starting || resourcesLoading || !evaluationMetrics || !!metricsError || !projectId || !datasetId || !selectedModels.length || !selectedMetricNames.length}>
               {starting ? <><LoaderCircle size={16} className="spin" /> Starting workflow…</> : <><CirclePlay size={17} /> Start full evaluation <ArrowRight size={16} /></>}
             </Button>
           </div>

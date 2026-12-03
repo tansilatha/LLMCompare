@@ -52,10 +52,34 @@ class ExecutionResult(Base):
     input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cached_input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cache_creation_input_tokens: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    reasoning_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    provider_reported_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, 18), nullable=True
+    )
+    input_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, 18), nullable=True
+    )
+    output_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, 18), nullable=True
+    )
+    cached_input_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, 18), nullable=True
+    )
+    cache_creation_input_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, 18), nullable=True
+    )
+    reasoning_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, 18), nullable=True
+    )
     request_cost: Mapped[Decimal | None] = mapped_column(
         Numeric(28, 18), nullable=True
     )
     cost_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    cost_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
     cost_status: Mapped[str] = mapped_column(
         String(32),
         nullable=False,

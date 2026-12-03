@@ -4,8 +4,10 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.evaluation_metrics import metric_names_for_run
 from app.models import (
     EvaluationJob,
+    EvaluationRun,
     ExecutionResult,
     MetricResult,
     ModelExecution,
@@ -31,7 +33,6 @@ from app.schemas.model_metric_aggregate import (
     ModelMetricAggregateResponse,
 )
 from app.services.evaluation_engine import (
-    EVALUATION_METRIC_NAMES,
     WINNER_METRIC_NAMES,
 )
 
@@ -70,6 +71,13 @@ class ModelComparisonService:
         db: Session,
         evaluation: EvaluationJob,
     ) -> ModelComparisonResponse:
+        run = db.get(EvaluationRun, evaluation.evaluation_run_id)
+        metric_names = metric_names_for_run(
+            run.metric_names if run is not None else None
+        )
+        winner_metric_names = tuple(
+            name for name in WINNER_METRIC_NAMES if name in metric_names
+        )
         model_executions = list(
             db.scalars(
                 select(ModelExecution)
@@ -142,7 +150,10 @@ class ModelComparisonService:
                 ResponseEvaluation,
                 MetricResult.response_evaluation_id == ResponseEvaluation.id,
             )
-            .where(ResponseEvaluation.evaluation_job_id == evaluation.id)
+            .where(
+                ResponseEvaluation.evaluation_job_id == evaluation.id,
+                MetricResult.metric_name.in_(metric_names),
+            )
         ).all()
         metric_records: dict[
             tuple[int, str], list[tuple[str, float | None, int]]
@@ -161,7 +172,7 @@ class ModelComparisonService:
 
         model_comparisons: list[ModelComparison] = []
         metric_means: dict[str, dict[int, Decimal]] = {
-            metric_name: {} for metric_name in WINNER_METRIC_NAMES
+            metric_name: {} for metric_name in winner_metric_names
         }
         totals = {
             "planned_model_responses": 0,
@@ -201,7 +212,7 @@ class ModelComparisonService:
             )
 
             model_metrics: dict[str, MetricComparisonStats] = {}
-            for metric_name in EVALUATION_METRIC_NAMES:
+            for metric_name in metric_names:
                 records = metric_records[(model_execution_id, metric_name)]
                 scores = [
                     Decimal(str(score))
@@ -298,7 +309,7 @@ class ModelComparisonService:
 
         best_by_metric = {
             metric_name: self._winner(metric_means[metric_name])
-            for metric_name in WINNER_METRIC_NAMES
+            for metric_name in winner_metric_names
         }
         currency_model_aggregates: dict[
             str, list[ModelMetricAggregate | None]
@@ -315,14 +326,31 @@ class ModelComparisonService:
                 aggregate.total_cost
                 for aggregate in model_aggregates
                 if aggregate is not None
-                and aggregate.cost_status == "available"
+                and aggregate.cost_status in {"available", "free"}
                 and aggregate.total_cost is not None
             ]
             complete = len(costs) == len(model_aggregates)
+            all_free = complete and all(
+                aggregate is not None and aggregate.cost_status == "free"
+                for aggregate in model_aggregates
+            )
+            all_not_applicable = bool(model_aggregates) and all(
+                aggregate is not None
+                and aggregate.cost_status == "not_applicable"
+                for aggregate in model_aggregates
+            )
             evaluation_costs.append(
                 EvaluationCostTotal(
                     currency=currency,
-                    status="available" if complete else "missing_data",
+                    status=(
+                        "free"
+                        if all_free
+                        else "not_applicable"
+                        if all_not_applicable
+                        else "available"
+                        if complete
+                        else "missing_data"
+                    ),
                     total_cost=(
                         sum(costs, Decimal(0))
                         if complete
@@ -367,6 +395,14 @@ class ModelComparisonService:
         test_case_id: int | None = None,
         metric_name: str | None = None,
     ) -> TestCaseComparisonPage:
+        run = db.get(EvaluationRun, evaluation.evaluation_run_id)
+        available_metric_names = metric_names_for_run(
+            run.metric_names if run is not None else None
+        )
+        if metric_name is not None and metric_name not in available_metric_names:
+            raise ValueError(
+                f"Metric '{metric_name}' was not selected for this evaluation."
+            )
         case_statement = (
             select(ExecutionResult.test_case_id)
             .join(
@@ -451,7 +487,7 @@ class ModelComparisonService:
             metric_names = (
                 (metric_name,)
                 if metric_name is not None
-                else EVALUATION_METRIC_NAMES
+                else available_metric_names
             )
             metric_rows = db.execute(
                 select(
@@ -479,7 +515,7 @@ class ModelComparisonService:
         selected_metric_names = (
             (metric_name,)
             if metric_name is not None
-            else EVALUATION_METRIC_NAMES
+            else available_metric_names
         )
         items = []
         for case_id in case_ids:
@@ -570,6 +606,17 @@ class ModelComparisonService:
                         error_message=(
                             result.error_message if result is not None else None
                         ),
+                        input_cost=(
+                            result.input_cost if result is not None else None
+                        ),
+                        output_cost=(
+                            result.output_cost if result is not None else None
+                        ),
+                        provider_reported_cost=(
+                            result.provider_reported_cost
+                            if result is not None
+                            else None
+                        ),
                         request_cost=(
                             result.request_cost if result is not None else None
                         ),
@@ -580,6 +627,9 @@ class ModelComparisonService:
                             result.cost_status
                             if result is not None
                             else "missing_data"
+                        ),
+                        cost_source=(
+                            result.cost_source if result is not None else None
                         ),
                         cost_reason=(
                             result.cost_reason if result is not None else None

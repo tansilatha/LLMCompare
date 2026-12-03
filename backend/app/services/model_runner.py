@@ -214,6 +214,12 @@ class ModelRunner:
             result.input_tokens = response.input_tokens
             result.output_tokens = response.output_tokens
             result.total_tokens = response.total_tokens
+            result.cached_input_tokens = response.cached_input_tokens
+            result.cache_creation_input_tokens = (
+                response.cache_creation_input_tokens
+            )
+            result.reasoning_tokens = response.reasoning_tokens
+            result.provider_reported_cost = response.provider_reported_cost
             result.duration_ms = response.duration_ms
             result.completed_at = datetime.now(timezone.utc)
             model_execution.completed_executions += 1

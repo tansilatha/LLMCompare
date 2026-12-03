@@ -351,6 +351,7 @@ textarea.text-input { min-height: auto; resize: vertical; }
 .builder-step h2 { margin: 1px 0 4px; color: #34415a; font-size: 13px; }
 .builder-step p { margin: 0; color: #929cad; font-size: 9px; }
 .builder-panel > .field { max-width: 480px; }
+.builder-actions { display: flex; gap: 8px; margin: -4px 0 11px; }
 .choice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .choice-card { display: flex; min-width: 0; align-items: center; gap: 10px; padding: 11px; border: 1px solid #e9edf3; border-radius: 9px; background: #fff; cursor: pointer; transition: .15s; }
 .choice-card:hover { border-color: #ccd3ee; background: #fcfcff; }
@@ -362,6 +363,9 @@ textarea.text-input { min-height: auto; resize: vertical; }
 .choice-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 4px; }
 .choice-copy strong { overflow: hidden; color: #40506a; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .choice-copy small { overflow: hidden; color: #919bad; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.metric-choice-card { align-items: flex-start; }
+.metric-choice-card .choice-copy strong,
+.metric-choice-card .choice-copy small { overflow: visible; text-overflow: clip; white-space: normal; }
 .choice-check { display: grid; width: 19px; height: 19px; place-items: center; flex: 0 0 auto; border: 1px solid #e1e5ed; border-radius: 6px; color: transparent; background: #fff; }
 .choice-card-selected .choice-check { border-color: #6c7bea; color: #fff; background: #6b7bea; }
 .evaluation-notice { border-color: #f1e8d5; color: #917841; background: #fffcf5; }

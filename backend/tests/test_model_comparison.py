@@ -1,3 +1,4 @@
+from decimal import Decimal
 from unittest import TestCase
 from typing import TypedDict
 
@@ -345,6 +346,40 @@ class ModelComparisonApiTests(TestCase):
             21,
         )
 
+    def test_selected_metrics_only_contribute_to_comparison_coverage(self) -> None:
+        created = self._create_evaluation()
+        with self.session_factory() as db:
+            run = db.get(EvaluationRun, created["run_id"])
+            self.assertIsNotNone(run)
+            run.metric_names = ["answer_relevancy"]
+            db.commit()
+
+        comparison = self.client.get(
+            f"/evaluations/{created['evaluation_id']}/comparison"
+        ).json()
+
+        self.assertEqual(
+            set(comparison["best_by_metric"]),
+            {"answer_relevancy"},
+        )
+        self.assertTrue(
+            all(
+                set(model["metrics"]) == {"answer_relevancy"}
+                for model in comparison["models"]
+            )
+        )
+        self.assertEqual(comparison["totals"]["scored_metric_results"], 4)
+        self.assertEqual(comparison["totals"]["failed_metric_results"], 0)
+        self.assertEqual(
+            comparison["totals"]["pending_or_missing_metric_results"],
+            1,
+        )
+        unselected_filter = self.client.get(
+            f"/evaluations/{created['evaluation_id']}/comparison/test-cases",
+            params={"metric_name": "correctness"},
+        )
+        self.assertEqual(unselected_filter.status_code, 422)
+
     def test_comparison_exposes_persisted_aggregate_and_cost_statuses(self) -> None:
         created = self._create_evaluation()
         RunMetricsAggregator(self.session_factory).aggregate_run(
@@ -390,6 +425,56 @@ class ModelComparisonApiTests(TestCase):
         request_cost = case_results["items"][0]["models"][0]
         self.assertIsNone(request_cost["request_cost"])
         self.assertEqual(request_cost["cost_status"], "missing_data")
+
+    def test_comparison_exposes_free_costs_and_pricing_source(self) -> None:
+        created = self._create_evaluation()
+        with self.session_factory() as db:
+            model_execution = db.get(
+                ModelExecution,
+                created["model_execution_ids"][0],
+            )
+            assert model_execution is not None
+            model_execution.pricing_source_snapshot = (
+                "openrouter_free_variant"
+            )
+            model_execution.pricing_snapshot = {
+                "status": "free",
+                "source": "openrouter_free_variant",
+                "currency": "USD",
+                "input_cost_per_token": "0",
+                "output_cost_per_token": "0",
+            }
+            results = list(model_execution.results)
+            for result in results:
+                if result.status == "succeeded":
+                    result.input_tokens = 20
+                    result.output_tokens = 10
+            db.commit()
+
+        RunMetricsAggregator(self.session_factory).aggregate_run(
+            created["run_id"]
+        )
+        comparison = self.client.get(
+            f"/evaluations/{created['evaluation_id']}/comparison"
+        ).json()
+        first_model = comparison["models"][0]
+        self.assertEqual(first_model["aggregates"]["cost_status"], "free")
+        self.assertEqual(
+            Decimal(str(first_model["aggregates"]["total_cost"])),
+            Decimal(0),
+        )
+
+        case_results = self.client.get(
+            f"/evaluations/{created['evaluation_id']}/comparison/test-cases",
+            params={"test_case_id": created["test_case_ids"][0]},
+        ).json()
+        request_cost = case_results["items"][0]["models"][0]
+        self.assertEqual(
+            Decimal(str(request_cost["request_cost"])),
+            Decimal(0),
+        )
+        self.assertEqual(request_cost["cost_status"], "free")
+        self.assertEqual(request_cost["cost_source"], "openrouter_free_variant")
 
     def test_per_test_case_comparison_includes_generation_and_metric_failures(
         self,

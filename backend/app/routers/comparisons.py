@@ -3,7 +3,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import EvaluationJob
+from app.evaluation_metrics import metric_names_for_run
+from app.models import EvaluationJob, EvaluationRun
 from app.schemas.model_comparison import (
     ModelComparisonResponse,
     TestCaseComparisonPage,
@@ -94,6 +95,15 @@ def compare_test_cases(
 
     try:
         evaluation = _get_terminal_evaluation(db, evaluation_id)
+        run = db.get(EvaluationRun, evaluation.evaluation_run_id)
+        selected_metric_names = metric_names_for_run(
+            run.metric_names if run is not None else None
+        )
+        if metric_name is not None and metric_name not in selected_metric_names:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Metric '{metric_name}' was not selected for this evaluation.",
+            )
         page = comparison_service.compare_test_cases(
             db,
             evaluation,

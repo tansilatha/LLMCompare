@@ -1,8 +1,10 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.evaluation_metrics import SUPPORTED_METRIC_NAMES
 
 RunStatus = Literal[
     "pending",
@@ -18,6 +20,9 @@ ExecutionResultStatus = Literal["pending", "running", "succeeded", "failed"]
 class EvaluationRunCreate(BaseModel):
     dataset_id: int = Field(gt=0)
     model_config_ids: list[int] = Field(min_length=1)
+    metric_names: list[str] = Field(
+        default_factory=lambda: list(SUPPORTED_METRIC_NAMES)
+    )
 
     @field_validator("model_config_ids")
     @classmethod
@@ -26,6 +31,24 @@ class EvaluationRunCreate(BaseModel):
             raise ValueError("Model configuration IDs must be positive integers.")
         if len(value) != len(set(value)):
             raise ValueError("Model configuration IDs must not contain duplicates.")
+        return value
+
+    @field_validator("metric_names")
+    @classmethod
+    def validate_metric_names(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("Select at least one evaluation metric.")
+        if len(value) != len(set(value)):
+            raise ValueError("Duplicate metric names are not allowed.")
+        unsupported = [
+            name for name in value if name not in SUPPORTED_METRIC_NAMES
+        ]
+        if unsupported:
+            supported = ", ".join(SUPPORTED_METRIC_NAMES)
+            raise ValueError(
+                f"Unsupported metric name(s): {', '.join(unsupported)}. "
+                f"Supported metrics are: {supported}."
+            )
         return value
 
 
@@ -39,6 +62,8 @@ class ModelExecutionResponse(BaseModel):
     model_name_snapshot: str
     provider_snapshot: str
     model_identifier_snapshot: str
+    pricing_source_snapshot: str | None
+    pricing_snapshot: dict[str, Any] | None
     status: ModelExecutionStatus
     total_test_cases: int
     completed_executions: int
@@ -54,6 +79,7 @@ class EvaluationRunSummary(BaseModel):
     id: int
     project_id: int
     dataset_id: int
+    metric_names: list[str] | None = None
     status: RunStatus
     total_test_cases: int
     total_models: int
@@ -83,9 +109,19 @@ class ExecutionResultResponse(BaseModel):
     input_tokens: int | None
     output_tokens: int | None
     total_tokens: int | None
+    cached_input_tokens: int | None
+    cache_creation_input_tokens: int | None
+    reasoning_tokens: int | None
+    provider_reported_cost: Decimal | None
+    input_cost: Decimal | None
+    output_cost: Decimal | None
+    cached_input_cost: Decimal | None
+    cache_creation_input_cost: Decimal | None
+    reasoning_cost: Decimal | None
     request_cost: Decimal | None
     cost_currency: str | None
     cost_status: str
+    cost_source: str | None
     cost_reason: str | None
     duration_ms: float | None
     status: ExecutionResultStatus

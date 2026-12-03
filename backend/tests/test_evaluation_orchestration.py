@@ -22,7 +22,10 @@ from app.models import (
     TestCase as DatasetTestCase,
 )
 from app.routers.orchestrations import get_orchestration_service
-from app.services.evaluation_engine import EvaluationEngine
+from app.services.evaluation_engine import (
+    EVALUATION_METRIC_NAMES,
+    EvaluationEngine,
+)
 from app.services.evaluation_orchestrator import EvaluationOrchestrator
 
 
@@ -146,6 +149,12 @@ class MockEvaluationEngine:
             job = db.get(EvaluationJob, job_id)
             if job is None:
                 raise LookupError("Evaluation job not found.")
+            run = db.get(EvaluationRun, job.evaluation_run_id)
+            if run is None:
+                raise LookupError("Evaluation run not found.")
+            selected_metric_names = set(
+                run.metric_names or EVALUATION_METRIC_NAMES
+            )
             orchestration = db.scalar(
                 select(EvaluationOrchestration).where(
                     EvaluationOrchestration.evaluation_job_id == job_id
@@ -173,45 +182,15 @@ class MockEvaluationEngine:
                     self._fail_all_metrics
                     or (self._fail_first_response and index == 0)
                 )
-                relevancy = MetricResult(
-                    response_evaluation_id=response.id,
-                    metric_name="answer_relevancy",
-                    status="failed" if should_fail else "completed",
-                    score=None if should_fail else 0.8,
-                    error_code="mock_evaluation_failure" if should_fail else None,
-                    error_message=(
-                        "Mock metric evaluation failed."
-                        if should_fail
-                        else None
-                    ),
-                    completed_at=datetime.now(timezone.utc),
-                )
-                db.add(relevancy)
-                if should_fail:
-                    metric_failures += 1
-                else:
-                    scores += 1
-
-                result = db.get(ExecutionResult, response.execution_result_id)
-                if result is None:
-                    raise LookupError("Execution result not found.")
-                if result.expected_output_snapshot is None:
+                response_failures = 0
+                response_scores = 0
+                if "answer_relevancy" in selected_metric_names:
                     db.add(
                         MetricResult(
                             response_evaluation_id=response.id,
-                            metric_name="correctness",
-                            status="skipped",
-                            reason="Expected output is unavailable.",
-                            completed_at=datetime.now(timezone.utc),
-                        )
-                    )
-                else:
-                    db.add(
-                        MetricResult(
-                            response_evaluation_id=response.id,
-                            metric_name="correctness",
+                            metric_name="answer_relevancy",
                             status="failed" if should_fail else "completed",
-                            score=None if should_fail else 0.7,
+                            score=None if should_fail else 0.8,
                             error_code=(
                                 "mock_evaluation_failure"
                                 if should_fail
@@ -226,10 +205,59 @@ class MockEvaluationEngine:
                         )
                     )
                     if should_fail:
-                        metric_failures += 1
+                        response_failures += 1
                     else:
-                        scores += 1
-                response.status = "completed_with_failures" if should_fail else "completed"
+                        response_scores += 1
+
+                if "correctness" in selected_metric_names:
+                    result = db.get(
+                        ExecutionResult,
+                        response.execution_result_id,
+                    )
+                    if result is None:
+                        raise LookupError("Execution result not found.")
+                    if result.expected_output_snapshot is None:
+                        db.add(
+                            MetricResult(
+                                response_evaluation_id=response.id,
+                                metric_name="correctness",
+                                status="skipped",
+                                reason="Expected output is unavailable.",
+                                completed_at=datetime.now(timezone.utc),
+                            )
+                        )
+                    else:
+                        db.add(
+                            MetricResult(
+                                response_evaluation_id=response.id,
+                                metric_name="correctness",
+                                status="failed" if should_fail else "completed",
+                                score=None if should_fail else 0.7,
+                                error_code=(
+                                    "mock_evaluation_failure"
+                                    if should_fail
+                                    else None
+                                ),
+                                error_message=(
+                                    "Mock metric evaluation failed."
+                                    if should_fail
+                                    else None
+                                ),
+                                completed_at=datetime.now(timezone.utc),
+                            )
+                        )
+                        if should_fail:
+                            response_failures += 1
+                        else:
+                            response_scores += 1
+
+                metric_failures += response_failures
+                scores += response_scores
+                response.status = (
+                    "completed_with_failures"
+                    if response_failures
+                    else "completed"
+                )
                 response.completed_at = datetime.now(timezone.utc)
 
             job.processed_responses = len(responses)
@@ -329,6 +357,7 @@ class EvaluationOrchestrationApiTests(TestCase):
             json={
                 "dataset_id": self.dataset_id,
                 "model_config_ids": self.model_config_ids,
+                "metric_names": ["answer_relevancy"],
             },
         )
         self.assertEqual(response.status_code, 202, response.text)
@@ -375,7 +404,7 @@ class EvaluationOrchestrationApiTests(TestCase):
         self.assertEqual(result_body["evaluation_job"]["status"], "completed")
         self.assertEqual(
             result_body["comparison"]["comparison_status"],
-            "partial",
+            "ready",
         )
         self.assertEqual(
             len(result_body["comparison"]["models"]),
@@ -451,7 +480,7 @@ class EvaluationOrchestrationApiTests(TestCase):
         self.assertIsNone(result.json()["evaluation_job"])
         self.assertIsNone(result.json()["comparison"])
 
-    def test_all_evaluation_metrics_failing_still_preserves_generation(self) -> None:
+    def test_selected_metric_failures_still_preserve_generation(self) -> None:
         self.evaluation_engine = MockEvaluationEngine(
             self.session_factory,
             fail_all_metrics=True,
@@ -466,7 +495,7 @@ class EvaluationOrchestrationApiTests(TestCase):
             f"/evaluation-orchestrations/{accepted['id']}"
         ).json()
         self.assertEqual(workflow["status"], "partially_completed")
-        self.assertEqual(workflow["progress"]["failed_metrics"], 6)
+        self.assertEqual(workflow["progress"]["failed_metrics"], 4)
         self.assertEqual(workflow["progress"]["completed_execution_cases"], 4)
         results = self.client.get(
             f"/evaluation-orchestrations/{accepted['id']}/results"
@@ -508,6 +537,54 @@ class EvaluationOrchestrationApiTests(TestCase):
             ).status_code,
             422,
         )
+        for metric_names, message in (
+            ([], "Select at least one evaluation metric"),
+            (["unsupported"], "Unsupported metric name"),
+            (["answer_relevancy", "answer_relevancy"], "Duplicate metric names"),
+        ):
+            with self.subTest(metric_names=metric_names):
+                invalid_selection = self.client.post(
+                    f"/projects/{self.project_id}/evaluation-orchestrations",
+                    json={
+                        "dataset_id": self.dataset_id,
+                        "model_config_ids": self.model_config_ids,
+                        "metric_names": metric_names,
+                    },
+                )
+                self.assertEqual(invalid_selection.status_code, 422)
+                self.assertIn(message, invalid_selection.text)
+
+        missing_fields = self.client.post(
+            f"/projects/{self.project_id}/evaluation-orchestrations",
+            json={
+                "dataset_id": self.dataset_id,
+                "model_config_ids": self.model_config_ids,
+                "metric_names": ["correctness"],
+            },
+        )
+        self.assertEqual(missing_fields.status_code, 422)
+        self.assertIn("Correctness cannot be evaluated", missing_fields.text)
+        self.assertIn("expected_output", missing_fields.text)
+        for metric_names, required_fields in (
+            (["faithfulness"], ["context"]),
+            (
+                ["contextual_recall"],
+                ["context", "expected_output"],
+            ),
+            (["hallucination_detection"], ["context"]),
+        ):
+            with self.subTest(metric_names=metric_names):
+                invalid_dataset = self.client.post(
+                    f"/projects/{self.project_id}/evaluation-orchestrations",
+                    json={
+                        "dataset_id": self.dataset_id,
+                        "model_config_ids": self.model_config_ids,
+                        "metric_names": metric_names,
+                    },
+                )
+                self.assertEqual(invalid_dataset.status_code, 422)
+                for field_name in required_fields:
+                    self.assertIn(field_name, invalid_dataset.text)
         self.assertEqual(
             self.client.post(
                 f"/projects/{self.project_id}/evaluation-orchestrations",

@@ -36,6 +36,8 @@ class ModelSpec(TypedDict, total=False):
     input_price: Decimal | None
     currency: str
     predicted_labels: list[str]
+    pricing_source: str
+    pricing_snapshot: dict[str, object]
 
 
 class RecommendationApiTests(TestCase):
@@ -68,6 +70,7 @@ class RecommendationApiTests(TestCase):
         positive_label: str | None = None,
         run_status: str = "completed",
         evaluation_status: str = "completed",
+        metric_names: list[str] | None = None,
     ) -> tuple[int, list[int]]:
         with self.session_factory() as db:
             project = Project(name="Recommendation project", description=None)
@@ -106,6 +109,7 @@ class RecommendationApiTests(TestCase):
                 total_test_cases=count,
                 total_models=len(model_specs),
                 total_executions=count * len(model_specs),
+                metric_names=metric_names,
             )
             db.add(run)
             db.flush()
@@ -131,6 +135,11 @@ class RecommendationApiTests(TestCase):
                         Decimal("1000"),
                     ),
                     output_token_price_snapshot=Decimal("0"),
+                    pricing_source_snapshot=spec.get(
+                        "pricing_source",
+                        "legacy_configured_pricing",
+                    ),
+                    pricing_snapshot=spec.get("pricing_snapshot"),
                     currency_snapshot=spec.get("currency", "USD"),
                     parameters_snapshot={},
                     status="completed",
@@ -286,6 +295,106 @@ class RecommendationApiTests(TestCase):
         )
         self.assertIsNone(rag_metrics["faithfulness"]["average_score"])
 
+    def test_recommendations_only_use_selected_quality_metrics(self) -> None:
+        evaluation_id, _ = self._create_evaluation(
+            [
+                {"name": "Quality model", "score": 0.95},
+                {"name": "Other model", "score": 0.75},
+            ],
+            metric_names=["answer_relevancy"],
+        )
+
+        payload = self.client.get(
+            f"/evaluations/{evaluation_id}/recommendations"
+        ).json()
+        for model in payload["models"]:
+            metric_names = {
+                metric["metric_name"] for metric in model["quality_metrics"]
+            }
+            self.assertIn("answer_relevancy", metric_names)
+            self.assertNotIn("correctness", metric_names)
+            self.assertNotIn("faithfulness", metric_names)
+        quality = payload["categories"]["best_quality"]
+        self.assertEqual(quality["status"], "recommended")
+        self.assertEqual(quality["evidence_completeness"], "complete")
+        self.assertFalse(
+            {
+                "correctness",
+                "completeness",
+                "faithfulness",
+                "hallucination_detection",
+                "contextual_recall",
+            }
+            & {item["dimension"] for item in quality["excluded_dimensions"]}
+        )
+        self.assertEqual(
+            quality["candidate_model_execution_ids"],
+            [payload["models"][0]["model_execution_id"]],
+        )
+
+    def test_incomplete_selected_metric_keeps_recommendation_partial(self) -> None:
+        evaluation_id, model_ids = self._create_evaluation(
+            [
+                {"name": "Model A", "score": 0.8},
+                {"name": "Model B", "score": 0.8},
+            ],
+            count=5,
+            metric_names=["answer_relevancy"],
+        )
+
+        with self.session_factory() as db:
+            for model_id in model_ids:
+                failed_metric = db.scalar(
+                    select(MetricResult)
+                    .join(
+                        ResponseEvaluation,
+                        MetricResult.response_evaluation_id
+                        == ResponseEvaluation.id,
+                    )
+                    .join(
+                        ExecutionResult,
+                        ResponseEvaluation.execution_result_id
+                        == ExecutionResult.id,
+                    )
+                    .where(
+                        ResponseEvaluation.evaluation_job_id == evaluation_id,
+                        ExecutionResult.model_execution_id == model_id,
+                        MetricResult.metric_name == "answer_relevancy",
+                    )
+                    .order_by(MetricResult.id)
+                    .limit(1)
+                )
+                self.assertIsNotNone(failed_metric)
+                failed_metric.status = "failed"
+                failed_metric.score = None
+            db.commit()
+
+        payload = self.client.get(
+            f"/evaluations/{evaluation_id}/recommendations"
+        ).json()
+        quality = payload["categories"]["best_quality"]
+        self.assertEqual(quality["status"], "partial")
+        self.assertEqual(quality["evidence_completeness"], "partial")
+        self.assertEqual(quality["decision_status"], "tie")
+        self.assertFalse(
+            {
+                "correctness",
+                "completeness",
+                "faithfulness",
+                "hallucination_detection",
+                "contextual_recall",
+            }
+            & {item["dimension"] for item in quality["excluded_dimensions"]}
+        )
+        for model in payload["models"]:
+            relevancy = next(
+                metric
+                for metric in model["quality_metrics"]
+                if metric["metric_name"] == "answer_relevancy"
+            )
+            self.assertEqual(relevancy["coverage"], 0.8)
+            self.assertEqual(relevancy["failed_count"], 1)
+
     def test_exact_ties_are_reported_without_forcing_a_winner(self) -> None:
         evaluation_id, model_ids = self._create_evaluation(
             [
@@ -396,6 +505,175 @@ class RecommendationApiTests(TestCase):
             {group["currency"] for group in cost_recommendation["currency_groups"]},
             {"USD", "EUR"},
         )
+
+    def test_free_models_tie_and_unknown_pricing_is_excluded(self) -> None:
+        free_snapshot: dict[str, object] = {
+            "status": "free",
+            "source": "openrouter_free_variant",
+            "currency": "USD",
+            "input_cost_per_token": "0",
+            "output_cost_per_token": "0",
+        }
+        free_id, free_models = self._create_evaluation(
+            [
+                {
+                    "name": "Free A",
+                    "score": 0.8,
+                    "input_price": Decimal("0"),
+                    "pricing_source": "openrouter_free_variant",
+                    "pricing_snapshot": free_snapshot,
+                },
+                {
+                    "name": "Free B",
+                    "score": 0.8,
+                    "input_price": Decimal("0"),
+                    "pricing_source": "openrouter_free_variant",
+                    "pricing_snapshot": free_snapshot,
+                },
+            ],
+            count=5,
+        )
+        free_payload = self.client.get(
+            f"/evaluations/{free_id}/recommendations"
+        ).json()
+        free_evidence = {
+            model["model_execution_id"]: model["cost"]
+            for model in free_payload["models"]
+        }
+        self.assertEqual(
+            free_evidence[free_models[0]]["cost_status"],
+            "free",
+        )
+        self.assertEqual(
+            free_evidence[free_models[0]][
+                "average_cost_per_successful_request"
+            ],
+            0.0,
+        )
+        self.assertEqual(
+            free_payload["categories"]["most_cost_efficient"][
+                "decision_status"
+            ],
+            "tie",
+        )
+        self.assertEqual(
+            free_payload["categories"]["most_cost_efficient"][
+                "candidate_model_execution_ids"
+            ],
+            free_models,
+        )
+
+        paid_id, paid_models = self._create_evaluation(
+            [
+                {
+                    "name": "Free",
+                    "score": 0.8,
+                    "input_price": Decimal("0"),
+                    "pricing_source": "openrouter_free_variant",
+                    "pricing_snapshot": free_snapshot,
+                },
+                {
+                    "name": "Paid",
+                    "score": 0.8,
+                    "input_price": Decimal("1000"),
+                    "pricing_source": "litellm_catalog",
+                    "pricing_snapshot": {
+                        "status": "available",
+                        "source": "litellm_catalog",
+                        "currency": "USD",
+                        "input_cost_per_token": "0.001",
+                        "output_cost_per_token": "0",
+                    },
+                },
+            ],
+            count=5,
+        )
+        paid_payload = self.client.get(
+            f"/evaluations/{paid_id}/recommendations"
+        ).json()
+        paid_costs = {
+            model["model_execution_id"]: model["cost"]
+            for model in paid_payload["models"]
+        }
+        self.assertEqual(paid_costs[paid_models[0]]["cost_status"], "free")
+        self.assertEqual(paid_costs[paid_models[0]]["total_cost"], 0)
+        self.assertEqual(paid_costs[paid_models[1]]["cost_status"], "available")
+        self.assertGreater(
+            paid_costs[paid_models[1]]["total_cost"],
+            paid_costs[paid_models[0]]["total_cost"],
+        )
+        paid_recommendation = paid_payload["categories"]["most_cost_efficient"]
+        self.assertEqual(
+            paid_recommendation["candidate_model_execution_ids"],
+            [paid_models[0]],
+            paid_recommendation,
+        )
+
+        mixed_id, mixed_models = self._create_evaluation(
+            [
+                {
+                    "name": "Free",
+                    "score": 0.8,
+                    "input_price": Decimal("0"),
+                    "pricing_source": "openrouter_free_variant",
+                    "pricing_snapshot": free_snapshot,
+                },
+                {
+                    "name": "Unknown price",
+                    "score": 0.8,
+                    "input_price": None,
+                    "pricing_source": "unavailable",
+                    "pricing_snapshot": {
+                        "status": "missing_data",
+                        "source": "unavailable",
+                        "input_cost_per_token": None,
+                        "output_cost_per_token": None,
+                    },
+                },
+            ],
+            count=5,
+            metric_names=["answer_relevancy"],
+        )
+        mixed_payload = self.client.get(
+            f"/evaluations/{mixed_id}/recommendations"
+        ).json()
+        mixed_costs = {
+            model["model_execution_id"]: model["cost"]
+            for model in mixed_payload["models"]
+        }
+        self.assertEqual(mixed_costs[mixed_models[0]]["cost_status"], "free")
+        self.assertEqual(
+            mixed_costs[mixed_models[1]]["cost_status"],
+            "missing_data",
+        )
+        self.assertEqual(
+            mixed_payload["categories"]["most_cost_efficient"][
+                "decision_status"
+            ],
+            "insufficient_data",
+        )
+        self.assertEqual(
+            mixed_payload["categories"]["best_quality"][
+                "evidence_completeness"
+            ],
+            "complete",
+        )
+        self.assertTrue(
+            any(
+                "cost evidence is missing_data" in warning
+                for warning in mixed_payload["warnings"]
+            )
+        )
+        for category_name in ("best_overall", "best_balanced"):
+            self.assertTrue(
+                any(
+                    item["dimension"] == "average_cost_per_successful_request"
+                    and "cost" in item["reason"].casefold()
+                    for item in mixed_payload["categories"][category_name][
+                        "excluded_dimensions"
+                    ]
+                )
+            )
 
     def test_rag_without_context_and_legacy_task_types_are_not_scored(self) -> None:
         rag_id, rag_model_ids = self._create_evaluation(

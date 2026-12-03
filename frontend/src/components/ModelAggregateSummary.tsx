@@ -105,13 +105,18 @@ export function ModelAggregateSummary({
         <div className="metric-aggregate-heading"><strong>Token usage</strong><StatusBadge status={aggregate.token_usage_status} /></div>
         <div className="aggregate-value"><span>Prompt tokens</span><strong>{aggregate.prompt_tokens ?? "—"}</strong></div>
         <div className="aggregate-value"><span>Completion tokens</span><strong>{aggregate.completion_tokens ?? "—"}</strong></div>
+        <div className="aggregate-value"><span>Cached input tokens</span><strong>{aggregate.cached_input_tokens ?? "—"}</strong></div>
+        <div className="aggregate-value"><span>Cache-creation input tokens</span><strong>{aggregate.cache_creation_input_tokens ?? "—"}</strong></div>
+        <div className="aggregate-value"><span>Reasoning tokens</span><strong>{aggregate.reasoning_tokens ?? "—"}</strong></div>
         <div className="aggregate-value"><span>Total tokens</span><strong>{aggregate.total_tokens ?? "—"}</strong></div>
         {aggregate.token_usage_reason && <p className="aggregate-note">{aggregate.token_usage_reason}</p>}
       </section>
       <section className="metric-aggregate-card">
         <div className="metric-aggregate-heading"><strong>Cost</strong><StatusBadge status={aggregate.cost_status} /></div>
         <div className="aggregate-value"><span>Total evaluation cost</span><strong>{cost(aggregate.total_cost, aggregate.currency)}</strong></div>
-        <div className="aggregate-value"><span>Average per successful request</span><strong>{aggregate.average_successful_cost_status === "available" ? cost(aggregate.average_cost_per_successful_request, aggregate.currency) : aggregate.average_successful_cost_status.replaceAll("_", " ")}</strong></div>
+        <div className="aggregate-value"><span>Total input cost</span><strong>{aggregate.input_cost_status === "available" || aggregate.input_cost_status === "free" ? cost(aggregate.input_cost, aggregate.currency) : aggregate.input_cost_status.replaceAll("_", " ")}</strong></div>
+        <div className="aggregate-value"><span>Total output cost</span><strong>{aggregate.output_cost_status === "available" || aggregate.output_cost_status === "free" ? cost(aggregate.output_cost, aggregate.currency) : aggregate.output_cost_status.replaceAll("_", " ")}</strong></div>
+        <div className="aggregate-value"><span>Average per successful request</span><strong>{aggregate.average_successful_cost_status === "available" || aggregate.average_successful_cost_status === "free" ? cost(aggregate.average_cost_per_successful_request, aggregate.currency) : aggregate.average_successful_cost_status.replaceAll("_", " ")}</strong></div>
         {aggregate.cost_reason && <p className="aggregate-note">{aggregate.cost_reason}</p>}
         {aggregate.average_successful_cost_reason && <p className="aggregate-note">{aggregate.average_successful_cost_reason}</p>}
       </section>

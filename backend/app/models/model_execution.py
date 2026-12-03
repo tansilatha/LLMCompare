@@ -58,6 +58,14 @@ class ModelExecution(Base):
         Numeric(20, 12),
         nullable=True,
     )
+    pricing_source_snapshot: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+    pricing_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
     currency_snapshot: Mapped[str] = mapped_column(
         String(3),
         nullable=False,

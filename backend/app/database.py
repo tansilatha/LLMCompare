@@ -36,6 +36,8 @@ def initialize_database(bind=engine) -> None:
             "api_key_encrypted_snapshot": "TEXT",
             "input_token_price_snapshot": "NUMERIC(20, 12)",
             "output_token_price_snapshot": "NUMERIC(20, 12)",
+            "pricing_source_snapshot": "VARCHAR(64)",
+            "pricing_snapshot": "JSON",
             "currency_snapshot": "VARCHAR(3) NOT NULL DEFAULT 'USD'",
         },
         "datasets": {
@@ -50,6 +52,7 @@ def initialize_database(bind=engine) -> None:
         "evaluation_runs": {
             "task_type_snapshot": "VARCHAR(32)",
             "positive_label_snapshot": "VARCHAR(255)",
+            "metric_names": "JSON",
         },
         "execution_results": {
             "expected_label_snapshot": "VARCHAR(255)",
@@ -59,6 +62,28 @@ def initialize_database(bind=engine) -> None:
             "cost_currency": "VARCHAR(3)",
             "cost_status": "VARCHAR(32) NOT NULL DEFAULT 'missing_data'",
             "cost_reason": "TEXT",
+            "cached_input_tokens": "INTEGER",
+            "cache_creation_input_tokens": "INTEGER",
+            "reasoning_tokens": "INTEGER",
+            "provider_reported_cost": "NUMERIC(28, 18)",
+            "input_cost": "NUMERIC(28, 18)",
+            "output_cost": "NUMERIC(28, 18)",
+            "cached_input_cost": "NUMERIC(28, 18)",
+            "cache_creation_input_cost": "NUMERIC(28, 18)",
+            "reasoning_cost": "NUMERIC(28, 18)",
+            "cost_source": "VARCHAR(64)",
+        },
+        "model_metric_aggregates": {
+            "cached_input_tokens": "INTEGER",
+            "cache_creation_input_tokens": "INTEGER",
+            "reasoning_tokens": "INTEGER",
+            "input_cost_status": "VARCHAR(32) NOT NULL DEFAULT 'missing_data'",
+            "output_cost_status": "VARCHAR(32) NOT NULL DEFAULT 'missing_data'",
+            "input_cost": "NUMERIC(28, 18)",
+            "output_cost": "NUMERIC(28, 18)",
+            "cached_input_cost": "NUMERIC(28, 18)",
+            "cache_creation_input_cost": "NUMERIC(28, 18)",
+            "reasoning_cost": "NUMERIC(28, 18)",
         },
     }
     inspector = inspect(bind)

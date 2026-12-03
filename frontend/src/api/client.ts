@@ -2,6 +2,7 @@ import type {
   Dataset,
   DashboardInsightsResponse,
   EvaluationJob,
+  EvaluationMetric,
   EvaluationSummaryResponse,
   EvaluationOrchestration,
   EvaluationOrchestrationResults,
@@ -167,9 +168,15 @@ export const api = {
     request<EvaluationJob>(`/evaluations/${evaluationId}`),
   getEvaluationSummary: (evaluationId: number) =>
     request<EvaluationSummaryResponse>(`/evaluations/${evaluationId}/summary`),
+  listEvaluationMetrics: () =>
+    request<EvaluationMetric[]>("/evaluation-metrics"),
   startOrchestration: (
     projectId: number,
-    body: { dataset_id: number; model_config_ids: number[] },
+    body: {
+      dataset_id: number;
+      model_config_ids: number[];
+      metric_names: string[];
+    },
   ) =>
     request<EvaluationOrchestration>(
       `/projects/${projectId}/evaluation-orchestrations`,

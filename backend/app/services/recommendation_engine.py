@@ -8,6 +8,7 @@ from typing import TypeGuard
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.evaluation_metrics import metric_names_for_run
 from app.models import (
     EvaluationJob,
     EvaluationRun,
@@ -79,6 +80,7 @@ class _DimensionValue:
 @dataclass
 class _ModelFacts:
     evidence: ModelRecommendationEvidence
+    selected_metric_names: tuple[str, ...]
     dimensions: dict[str, _DimensionValue] = field(default_factory=dict)
     unavailable_reasons: dict[str, str] = field(default_factory=dict)
 
@@ -169,7 +171,7 @@ class RecommendationEngine:
                     f"{evidence.reliability.sample_count} terminal requests; "
                     "latency and reliability evidence is based on a small sample."
                 )
-            if evidence.cost.cost_status != "available":
+            if evidence.cost.cost_status not in {"available", "free"}:
                 warnings.append(
                     f"{evidence.model_name} cost evidence is "
                     f"{evidence.cost.cost_status}: "
@@ -229,7 +231,11 @@ class RecommendationEngine:
         dimensions: dict[str, _DimensionValue] = {}
         unavailable_reasons: dict[str, str] = {}
 
-        for metric_name in METRIC_NAMES:
+        selected_metric_names = metric_names_for_run(
+            run.metric_names,
+            include_legacy=True,
+        )
+        for metric_name in selected_metric_names:
             evidence = self._quality_metric_evidence(
                 metric_name,
                 results,
@@ -257,7 +263,7 @@ class RecommendationEngine:
                 model_execution,
             )
         )
-        for evidence in metric_evidence[len(METRIC_NAMES):]:
+        for evidence in metric_evidence[len(selected_metric_names):]:
             self._add_metric_dimension(
                 evidence,
                 dimensions,
@@ -431,6 +437,7 @@ class RecommendationEngine:
         )
         return _ModelFacts(
             evidence=evidence,
+            selected_metric_names=selected_metric_names,
             dimensions=dimensions,
             unavailable_reasons=unavailable_reasons,
         )
@@ -891,7 +898,7 @@ class RecommendationEngine:
         priced_results = [
             result
             for result in results
-            if result.cost_status == "available"
+            if result.cost_status in {"available", "free"}
             and result.request_cost is not None
             and _valid_nonnegative(float(result.request_cost))
             and result.cost_currency in {None, model_execution.currency_snapshot}
@@ -913,7 +920,8 @@ class RecommendationEngine:
         average = (
             float(aggregate.average_cost_per_successful_request)
             if aggregate is not None
-            and aggregate.average_successful_cost_status == "available"
+            and aggregate.average_successful_cost_status
+            in {"available", "free"}
             and aggregate.average_cost_per_successful_request is not None
             and _valid_nonnegative(
                 float(aggregate.average_cost_per_successful_request)
@@ -938,7 +946,7 @@ class RecommendationEngine:
         total_cost = (
             float(aggregate.total_cost)
             if aggregate is not None
-            and aggregate.cost_status == "available"
+            and aggregate.cost_status in {"available", "free"}
             and aggregate.total_cost is not None
             and _valid_nonnegative(float(aggregate.total_cost))
             else None
@@ -947,12 +955,16 @@ class RecommendationEngine:
             aggregate.cost_status
             if aggregate is not None
             else (
-                "available"
+                "free"
+                if planned > 0
+                and all_with_cost == planned
+                and all(result.cost_status == "free" for result in priced_results)
+                else "available"
                 if planned > 0 and all_with_cost == planned
                 else "missing_data"
             )
         )
-        if status == "available" and (
+        if status in {"available", "free"} and (
             total_cost is None or all_with_cost != planned
         ):
             status = "missing_data"
@@ -1301,6 +1313,7 @@ class RecommendationEngine:
 
         currency_groups: list[CurrencyRecommendationGroup] = []
         overall_candidate_ids: list[int] = []
+        overall_frontier: list[int] = []
         overall_dimensions: list[str] = []
         all_exclusions: list[ExcludedDimension] = []
         all_tradeoffs: list[str] = []
@@ -1353,6 +1366,7 @@ class RecommendationEngine:
                         for name in shared
                     },
                 )
+                overall_frontier.extend(group_frontier)
                 group_rationale = _pareto_rationale(
                     f"Most Cost-Efficient ({currency})",
                     group_decision,
@@ -1400,7 +1414,7 @@ class RecommendationEngine:
             group = currency_groups[0]
             decision = group.decision_status
             frontier = (
-                group.candidate_model_execution_ids
+                overall_frontier
                 if decision in {"recommended", "tie", "trade_off"}
                 else []
             )
@@ -1549,9 +1563,14 @@ class RecommendationEngine:
         names = {
             name for model_values in selected.values() for name in model_values
         }
+        selected_metric_names = (
+            facts[0].selected_metric_names if facts else ()
+        )
         names.update(
             name
-            for name in expected_recommendation_dimensions()
+            for name in expected_recommendation_dimensions(
+                selected_metric_names
+            )
             if expected_dimension(name)
         )
         shared: dict[str, dict[int, _DimensionValue]] = {}
@@ -1716,9 +1735,11 @@ class RecommendationEngine:
                     )
 
 
-def expected_recommendation_dimensions() -> tuple[str, ...]:
+def expected_recommendation_dimensions(
+    selected_metric_names: tuple[str, ...],
+) -> tuple[str, ...]:
     return (
-        *METRIC_NAMES,
+        *selected_metric_names,
         *CLASSIFICATION_METRICS,
         *PERFORMANCE_DIMENSIONS,
     )

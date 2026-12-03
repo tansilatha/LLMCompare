@@ -44,7 +44,7 @@ function ModelComparisonTable({ comparison }: { comparison: ModelComparisonRespo
         <strong>Total evaluation cost</strong>
         {comparison.evaluation_costs.length === 0 ? <span>No cost data</span> : comparison.evaluation_costs.map((cost) => (
           <span key={cost.currency}>
-            {cost.status === "available" && cost.total_cost !== null
+            {(cost.status === "available" || cost.status === "free") && cost.total_cost !== null
               ? `${new Intl.NumberFormat(undefined, { maximumSignificantDigits: 8 }).format(cost.total_cost)} ${cost.currency}`
               : `${cost.currency}: ${cost.status.replaceAll("_", " ")}`}
           </span>
@@ -68,9 +68,10 @@ function TestCaseCard({ item, modelNames }: { item: TestCaseComparisonPage["item
             <div className="case-model-heading"><div><strong>{model.model_name || modelNames.get(model.model_execution_id) || "Model"}</strong><small>{model.model_identifier}</small></div><StatusBadge status={model.execution_status} /></div>
             {model.actual_output ? <div className="case-output">{model.actual_output}</div> : <div className="case-output case-output-error">{model.error_message || "No generated response."}</div>}
             <div className="case-request-cost">
-              Request cost: {model.cost_status === "available" && model.request_cost !== null
+              Request cost: {(model.cost_status === "available" || model.cost_status === "free") && model.request_cost !== null
                 ? `${new Intl.NumberFormat(undefined, { maximumSignificantDigits: 8 }).format(model.request_cost)} ${model.cost_currency ?? ""}`
                 : `${model.cost_status.replaceAll("_", " ")}${model.cost_reason ? ` — ${model.cost_reason}` : ""}`}
+              {model.cost_source && <small>Source: {model.cost_source}</small>}
             </div>
             <div className="case-metric-grid">
               {model.metrics.length === 0 ? <span className="muted-copy">No metric results</span> : model.metrics.map((metric) => (

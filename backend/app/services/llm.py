@@ -3,13 +3,15 @@ import logging
 import re
 from collections.abc import Mapping
 from datetime import datetime
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from threading import Lock
 from time import monotonic, perf_counter, sleep
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from litellm import (
+from litellm import completion, provider_list
+from litellm.exceptions import (
     APIConnectionError,
     APIError,
     AuthenticationError,
@@ -18,8 +20,6 @@ from litellm import (
     RateLimitError,
     ServiceUnavailableError,
     Timeout,
-    completion,
-    provider_list,
 )
 
 from app.config import settings
@@ -611,18 +611,37 @@ class LLMService:
         usage = cls._get(response, "usage")
         reported_model = cls._get(response, "model")
         finish_reason = cls._get(choice, "finish_reason")
+        prompt_details = cls._get(usage, "prompt_tokens_details")
+        completion_details = cls._get(usage, "completion_tokens_details")
+        cached_input_tokens = cls._optional_int(
+            cls._get(prompt_details, "cached_tokens")
+        )
+        if cached_input_tokens is None:
+            cached_input_tokens = cls._optional_int(
+                cls._get(usage, "cache_read_input_tokens")
+            )
+        cache_creation_input_tokens = cls._optional_int(
+            cls._get(usage, "cache_creation_input_tokens")
+        )
+        if cache_creation_input_tokens is None:
+            cache_creation_input_tokens = cls._optional_int(
+                cls._get(prompt_details, "cache_creation_tokens")
+            )
+        reasoning_tokens = cls._optional_int(
+            cls._get(usage, "reasoning_tokens")
+        )
+        if reasoning_tokens is None:
+            reasoning_tokens = cls._optional_int(
+                cls._get(completion_details, "reasoning_tokens")
+            )
+        provider_reported_cost = cls._optional_decimal(
+            cls._get(usage, "cost")
+        )
+        if provider_reported_cost is None:
+            provider_reported_cost = cls._optional_decimal(
+                cls._get(response, "cost")
+            )
         if not isinstance(content, str) or not content.strip():
-            reasoning_tokens = cls._get(usage, "reasoning_tokens")
-            if reasoning_tokens is None:
-                completion_details = cls._get(
-                    usage,
-                    "completion_tokens_details",
-                )
-                reasoning_tokens = cls._get(
-                    completion_details,
-                    "reasoning_tokens",
-                )
-
             model_name = (
                 reported_model
                 if isinstance(reported_model, str)
@@ -659,6 +678,10 @@ class LLMService:
             input_tokens=cls._optional_int(cls._get(usage, "prompt_tokens")),
             output_tokens=cls._optional_int(cls._get(usage, "completion_tokens")),
             total_tokens=cls._optional_int(cls._get(usage, "total_tokens")),
+            cached_input_tokens=cached_input_tokens,
+            cache_creation_input_tokens=cache_creation_input_tokens,
+            reasoning_tokens=reasoning_tokens,
+            provider_reported_cost=provider_reported_cost,
             finish_reason=finish_reason if isinstance(finish_reason, str) else None,
             duration_ms=duration_ms,
         )
@@ -674,3 +697,15 @@ class LLMService:
         if isinstance(value, int) and not isinstance(value, bool):
             return value
         return None
+
+    @staticmethod
+    def _optional_decimal(value: Any) -> Decimal | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            decimal_value = Decimal(str(value))
+        except (ValueError, ArithmeticError):
+            return None
+        if not decimal_value.is_finite() or decimal_value < 0:
+            return None
+        return decimal_value

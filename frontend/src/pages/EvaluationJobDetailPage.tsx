@@ -180,7 +180,7 @@ export function EvaluationJobDetailPage() {
               <strong>Total evaluation cost</strong>
               {comparison.evaluation_costs.map((cost) => (
                 <span key={cost.currency}>
-                  {cost.status === "available" && cost.total_cost !== null
+                  {(cost.status === "available" || cost.status === "free") && cost.total_cost !== null
                     ? `${new Intl.NumberFormat(undefined, { maximumSignificantDigits: 8 }).format(cost.total_cost)} ${cost.currency}`
                     : `${cost.currency}: ${cost.status.replaceAll("_", " ")}`}
                 </span>

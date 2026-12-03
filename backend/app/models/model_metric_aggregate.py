@@ -99,8 +99,34 @@ class ModelMetricAggregate(Base):
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cached_input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cache_creation_input_tokens: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    reasoning_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cost_status: Mapped[str] = mapped_column(String(32), nullable=False)
     cost_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    input_cost_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="missing_data", server_default="missing_data"
+    )
+    output_cost_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="missing_data", server_default="missing_data"
+    )
+    input_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, 18), nullable=True
+    )
+    output_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, 18), nullable=True
+    )
+    cached_input_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, 18), nullable=True
+    )
+    cache_creation_input_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, 18), nullable=True
+    )
+    reasoning_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(28, 18), nullable=True
+    )
     average_successful_cost_status: Mapped[str] = mapped_column(
         String(32), nullable=False
     )

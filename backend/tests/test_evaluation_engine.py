@@ -23,6 +23,7 @@ from app.models import (
     TestCase as DatasetTestCase,
 )
 from app.routers import evaluations as evaluations_router
+from app.schemas.evaluation_run import EvaluationRunCreate
 from app.schemas.llm import LLMRequest, NormalizedLLMResponse
 from app.services.deepeval_adapter import LiteLLMJudge
 from app.services.evaluation_engine import (
@@ -174,6 +175,7 @@ class EvaluationApiTests(TestCase):
         self,
         cases: list[tuple[str, str | None, str | None, str]],
         status: str = "completed",
+        metric_names: list[str] | None = None,
     ) -> tuple[int, list[int]]:
         with self.session_factory() as db:
             project = Project(name="Evaluation project", description=None)
@@ -194,6 +196,7 @@ class EvaluationApiTests(TestCase):
                 total_test_cases=len(cases),
                 total_models=1,
                 total_executions=len(cases),
+                metric_names=metric_names,
             )
             db.add(run)
             db.flush()
@@ -236,6 +239,52 @@ class EvaluationApiTests(TestCase):
 
     def _start_evaluation(self, run_id: int):
         return self.client.post(f"/evaluation-runs/{run_id}/evaluations")
+
+    def test_metric_catalog_and_selection_request_validation(self) -> None:
+        catalog = self.client.get("/evaluation-metrics")
+        self.assertEqual(catalog.status_code, 200)
+        self.assertEqual(
+            [metric["name"] for metric in catalog.json()],
+            list(EVALUATION_METRIC_NAMES),
+        )
+        self.assertTrue(all(metric["description"] for metric in catalog.json()))
+
+        default_selection = EvaluationRunCreate(
+            dataset_id=1,
+            model_config_ids=[1],
+        )
+        self.assertEqual(
+            default_selection.metric_names,
+            list(EVALUATION_METRIC_NAMES),
+        )
+        selected = EvaluationRunCreate(
+            dataset_id=1,
+            model_config_ids=[1],
+            metric_names=["correctness"],
+        )
+        self.assertEqual(selected.metric_names, ["correctness"])
+        selected_all = EvaluationRunCreate(
+            dataset_id=1,
+            model_config_ids=[1],
+            metric_names=list(EVALUATION_METRIC_NAMES),
+        )
+        self.assertEqual(
+            selected_all.metric_names,
+            list(EVALUATION_METRIC_NAMES),
+        )
+        for metric_names, expected_error in (
+            ([], "Select at least one"),
+            (["unsupported_metric"], "Unsupported metric"),
+            (["correctness", "correctness"], "Duplicate metric"),
+        ):
+            with self.subTest(metric_names=metric_names):
+                with self.assertRaises(ValidationError) as context:
+                    EvaluationRunCreate(
+                        dataset_id=1,
+                        model_config_ids=[1],
+                        metric_names=metric_names,
+                    )
+                self.assertIn(expected_error, str(context.exception))
 
     def test_persists_metrics_skips_missing_reference_and_returns_summary(self) -> None:
         run_id, result_ids = self._create_run(
@@ -304,6 +353,36 @@ class EvaluationApiTests(TestCase):
             aggregates["faithfulness"]["not_applicable_responses"],
             2,
         )
+
+    def test_only_selected_metrics_execute_and_are_summarized(self) -> None:
+        run_id, _ = self._create_run(
+            [("Question?", "Reference.", "Answer.", "succeeded")],
+            metric_names=["answer_relevancy"],
+        )
+
+        started = self._start_evaluation(run_id)
+        evaluation_id = started.json()["id"]
+        results = self.client.get(
+            f"/evaluations/{evaluation_id}/results"
+        ).json()
+        self.assertEqual(
+            [metric["metric_name"] for metric in results[0]["metric_results"]],
+            ["answer_relevancy"],
+        )
+        self.assertEqual(self.behavior.call_counts["answer_relevancy"], 1)
+        self.assertEqual(self.behavior.call_counts["correctness"], 0)
+        self.assertEqual(self.behavior.call_counts["completeness"], 0)
+        self.assertEqual(self.behavior.call_counts["faithfulness"], 0)
+
+        summary = self.client.get(
+            f"/evaluations/{evaluation_id}/summary"
+        ).json()
+        self.assertEqual(
+            [metric["metric_name"] for metric in summary["metrics"]],
+            ["answer_relevancy"],
+        )
+        run = self.client.get(f"/evaluation-runs/{run_id}").json()
+        self.assertEqual(run["metric_names"], ["answer_relevancy"])
 
     def test_metric_failure_is_saved_and_remaining_metrics_continue(self) -> None:
         self.behavior = MetricBehavior(

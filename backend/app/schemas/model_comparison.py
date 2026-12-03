@@ -117,9 +117,13 @@ class TestCaseModelResult(BaseModel):
     actual_output: str | None
     error_code: str | None
     error_message: str | None
+    input_cost: Decimal | None
+    output_cost: Decimal | None
+    provider_reported_cost: Decimal | None
     request_cost: Decimal | None
     cost_currency: str | None
     cost_status: str
+    cost_source: str | None
     cost_reason: str | None
     response_evaluation_status: str | None
     metrics: list[TestCaseMetricResult]

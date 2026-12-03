@@ -7,6 +7,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
+from app.evaluation_metrics import (
+    SUPPORTED_EVALUATION_METRICS,
+    metric_names_for_run,
+)
 from app.models import (
     EvaluationJob,
     EvaluationOrchestration,
@@ -16,18 +20,32 @@ from app.models import (
 )
 from app.schemas.evaluation import (
     EvaluationJobResponse,
+    EvaluationMetricCatalogItem,
     EvaluationSummaryResponse,
     MetricAggregate,
     ResponseEvaluationResponse,
 )
-from app.services.evaluation_engine import (
-    EVALUATION_METRIC_NAMES,
-    EvaluationEngine,
-)
+from app.services.evaluation_engine import EvaluationEngine
 
 router = APIRouter(tags=["Evaluations"])
 evaluation_engine = EvaluationEngine()
 TERMINAL_RUN_STATUSES = {"completed", "completed_with_failures", "failed"}
+
+
+@router.get(
+    "/evaluation-metrics",
+    response_model=list[EvaluationMetricCatalogItem],
+    summary="List supported evaluation metrics",
+)
+def list_evaluation_metrics() -> list[EvaluationMetricCatalogItem]:
+    return [
+        EvaluationMetricCatalogItem(
+            name=metric.name,
+            label=metric.label,
+            description=metric.description,
+        )
+        for metric in SUPPORTED_EVALUATION_METRICS
+    ]
 
 
 @router.post(
@@ -212,11 +230,16 @@ def get_evaluation_summary(
     db: Session = Depends(get_db),
 ) -> EvaluationSummaryResponse:
     try:
-        if db.get(EvaluationJob, evaluation_id) is None:
+        evaluation = db.get(EvaluationJob, evaluation_id)
+        if evaluation is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Evaluation {evaluation_id} not found.",
             )
+        run = db.get(EvaluationRun, evaluation.evaluation_run_id)
+        metric_names = metric_names_for_run(
+            run.metric_names if run is not None else None
+        )
         rows = db.execute(
             select(
                 MetricResult.metric_name,
@@ -241,7 +264,7 @@ def get_evaluation_summary(
         grouped[metric_name].append((metric_status, score))
 
     metrics = []
-    for metric_name in EVALUATION_METRIC_NAMES:
+    for metric_name in metric_names:
         values = grouped[metric_name]
         scores = [
             score

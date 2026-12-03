@@ -152,7 +152,11 @@ class ModelRunnerApiTests(TestCase):
 
         started = self.client.post(
             f"/projects/{project_id}/evaluation-runs",
-            json={"dataset_id": dataset_id, "model_config_ids": model_ids},
+            json={
+                "dataset_id": dataset_id,
+                "model_config_ids": model_ids,
+                "metric_names": ["answer_relevancy"],
+            },
         )
 
         self.assertEqual(started.status_code, 202)
@@ -247,6 +251,7 @@ class ModelRunnerApiTests(TestCase):
         valid_payload = {
             "dataset_id": dataset_id,
             "model_config_ids": [own_config_id],
+            "metric_names": ["answer_relevancy"],
         }
 
         self.assertEqual(
@@ -262,6 +267,7 @@ class ModelRunnerApiTests(TestCase):
                 json={
                     "dataset_id": other_dataset_id,
                     "model_config_ids": [own_config_id],
+                    "metric_names": ["answer_relevancy"],
                 },
             ).status_code,
             404,
@@ -273,6 +279,7 @@ class ModelRunnerApiTests(TestCase):
                     json={
                         "dataset_id": dataset_id,
                         "model_config_ids": invalid_ids,
+                        "metric_names": ["answer_relevancy"],
                     },
                 )
                 self.assertEqual(response.status_code, 422)
@@ -295,7 +302,11 @@ class ModelRunnerApiTests(TestCase):
 
         started = self.client.post(
             f"/projects/{project_id}/evaluation-runs",
-            json={"dataset_id": dataset_id, "model_config_ids": [model_id]},
+            json={
+                "dataset_id": dataset_id,
+                "model_config_ids": [model_id],
+                "metric_names": ["answer_relevancy"],
+            },
         )
         run_id = started.json()["id"]
 
@@ -331,7 +342,11 @@ class ModelRunnerApiTests(TestCase):
 
         started = self.client.post(
             f"/projects/{project_id}/evaluation-runs",
-            json={"dataset_id": dataset_id, "model_config_ids": [model_id]},
+            json={
+                "dataset_id": dataset_id,
+                "model_config_ids": [model_id],
+                "metric_names": ["answer_relevancy"],
+            },
         )
         run = self.client.get(
             f"/evaluation-runs/{started.json()['id']}"
@@ -376,6 +391,7 @@ class ModelRunnerApiTests(TestCase):
                     json={
                         "dataset_id": dataset_id,
                         "model_config_ids": [model_id],
+                        "metric_names": ["answer_relevancy"],
                     },
                 )
 
@@ -403,7 +419,11 @@ class ModelRunnerApiTests(TestCase):
 
         started = self.client.post(
             f"/projects/{project_id}/evaluation-runs",
-            json={"dataset_id": dataset_id, "model_config_ids": [model_id]},
+            json={
+                "dataset_id": dataset_id,
+                "model_config_ids": [model_id],
+                "metric_names": ["answer_relevancy"],
+            },
         )
         run_id = started.json()["id"]
 
@@ -425,7 +445,11 @@ class ModelRunnerApiTests(TestCase):
         self.llm_service.complete_mock.return_value = self._response("Generated.")
         started = self.client.post(
             f"/projects/{project_id}/evaluation-runs",
-            json={"dataset_id": dataset_id, "model_config_ids": [model_id]},
+            json={
+                "dataset_id": dataset_id,
+                "model_config_ids": [model_id],
+                "metric_names": ["answer_relevancy"],
+            },
         )
         run_id = started.json()["id"]
         model_execution_id = started.json()["model_executions"][0]["id"]
@@ -452,7 +476,11 @@ class ModelRunnerApiTests(TestCase):
         with patch.object(self.runner, "execute_run"):
             started = self.client.post(
                 f"/projects/{project_id}/evaluation-runs",
-                json={"dataset_id": dataset_id, "model_config_ids": [model_id]},
+                json={
+                    "dataset_id": dataset_id,
+                    "model_config_ids": [model_id],
+                    "metric_names": ["answer_relevancy"],
+                },
             )
         run_id = started.json()["id"]
 
@@ -507,7 +535,11 @@ class ModelRunnerApiTests(TestCase):
         with patch.object(self.runner, "execute_run"):
             started = self.client.post(
                 f"/projects/{project_id}/evaluation-runs",
-                json={"dataset_id": dataset_id, "model_config_ids": [model_id]},
+                json={
+                    "dataset_id": dataset_id,
+                    "model_config_ids": [model_id],
+                    "metric_names": ["answer_relevancy"],
+                },
             )
 
         self.assertEqual(started.status_code, 202)
@@ -528,6 +560,15 @@ class ModelRunnerApiTests(TestCase):
             self.assertEqual(
                 model_execution.output_token_price_snapshot,
                 Decimal("0.600000000000"),
+            )
+            self.assertEqual(
+                model_execution.pricing_source_snapshot,
+                "custom",
+            )
+            assert model_execution.pricing_snapshot is not None
+            self.assertEqual(
+                model_execution.pricing_snapshot["input_source"],
+                "custom",
             )
             self.assertEqual(model_execution.currency_snapshot, "USD")
 
@@ -557,7 +598,11 @@ class ModelRunnerApiTests(TestCase):
             self.llm_service.complete_mock.return_value = self._response("Generated.")
             started = self.client.post(
                 f"/projects/{project_id}/evaluation-runs",
-                json={"dataset_id": dataset_id, "model_config_ids": [model_id]},
+                json={
+                    "dataset_id": dataset_id,
+                    "model_config_ids": [model_id],
+                    "metric_names": ["answer_relevancy"],
+                },
             )
 
         self.assertEqual(started.status_code, 202)
@@ -614,6 +659,7 @@ class ModelRunnerApiTests(TestCase):
                 json={
                     "dataset_id": dataset_id,
                     "model_config_ids": [model_response.json()["id"]],
+                    "metric_names": ["answer_relevancy"],
                 },
             )
 
@@ -639,7 +685,11 @@ class ModelRunnerApiTests(TestCase):
         self.llm_service.complete_mock.return_value = self._response("Generated.")
         started = self.client.post(
             f"/projects/{project_id}/evaluation-runs",
-            json={"dataset_id": dataset_id, "model_config_ids": [model_id]},
+            json={
+                "dataset_id": dataset_id,
+                "model_config_ids": [model_id],
+                "metric_names": ["answer_relevancy"],
+            },
         )
         self.assertEqual(started.status_code, 202)
         with self.session_factory() as db:
@@ -668,7 +718,11 @@ class ModelRunnerApiTests(TestCase):
         ]
         started = self.client.post(
             f"/projects/{project_id}/evaluation-runs",
-            json={"dataset_id": dataset_id, "model_config_ids": [model_id]},
+            json={
+                "dataset_id": dataset_id,
+                "model_config_ids": [model_id],
+                "metric_names": ["answer_relevancy"],
+            },
         )
         run_id = started.json()["id"]
 
@@ -696,7 +750,11 @@ class ModelRunnerApiTests(TestCase):
         self.llm_service.complete_mock.return_value = self._response("Answer")
         started = self.client.post(
             f"/projects/{project_id}/evaluation-runs",
-            json={"dataset_id": dataset_id, "model_config_ids": [model_id]},
+            json={
+                "dataset_id": dataset_id,
+                "model_config_ids": [model_id],
+                "metric_names": ["answer_relevancy"],
+            },
         )
         run_id = started.json()["id"]
 
@@ -735,6 +793,7 @@ class ModelRunnerApiTests(TestCase):
                     json={
                         "dataset_id": dataset_id,
                         "model_config_ids": [model_id],
+                        "metric_names": ["answer_relevancy"],
                     },
                 )
                 self.assertEqual(response.status_code, 202)

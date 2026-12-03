@@ -13,6 +13,12 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
 from app.database import SessionLocal
+from app.evaluation_metrics import (
+    LEGACY_METRIC_NAMES as METRIC_NAMES,
+    SUPPORTED_METRIC_NAMES as EVALUATION_METRIC_NAMES,
+    WINNER_METRIC_NAMES,
+    metric_names_for_run,
+)
 from app.models import (
     EvaluationJob,
     EvaluationRun,
@@ -26,22 +32,6 @@ from app.services.llm import LLMIntegrationError, LLMService
 
 logger = logging.getLogger(__name__)
 
-# Keep legacy metric names available to recommendation evidence.
-METRIC_NAMES = (
-    "answer_relevancy",
-    "correctness",
-    "completeness",
-    "faithfulness",
-    "hallucination_detection",
-    "contextual_precision",
-    "contextual_recall",
-)
-EVALUATION_METRIC_NAMES = tuple(
-    metric_name
-    for metric_name in METRIC_NAMES
-    if metric_name != "contextual_precision"
-)
-WINNER_METRIC_NAMES = ("answer_relevancy", "correctness")
 MetricFactory = Callable[[LiteLLMJudge], list[tuple[str, Any]]]
 
 
@@ -274,6 +264,7 @@ class EvaluationEngine:
             )
             if run is None:
                 raise LookupError("The evaluation run is no longer available.")
+            selected_metric_names = metric_names_for_run(run.metric_names)
 
             response_evaluation.status = "running"
             response_evaluation.started_at = datetime.now(timezone.utc)
@@ -296,7 +287,7 @@ class EvaluationEngine:
                 if run.task_type_snapshot == "rag"
                 else ("not_applicable", "Context is not available for this response.")
             )
-            applicability = {
+            all_applicability = {
                 "answer_relevancy": ("pending", None),
                 "correctness": (
                     ("pending", None) if has_reference else missing_reference
@@ -317,6 +308,10 @@ class EvaluationEngine:
                     if not has_context
                     else missing_reference
                 ),
+            }
+            applicability = {
+                name: all_applicability[name]
+                for name in selected_metric_names
             }
             now = datetime.now(timezone.utc)
             metric_results = {
@@ -356,7 +351,8 @@ class EvaluationEngine:
             metrics_by_name = dict(metrics)
             if (
                 len(metrics_by_name) != len(metrics)
-                or set(metrics_by_name) != set(EVALUATION_METRIC_NAMES)
+                or not set(metrics_by_name).issubset(EVALUATION_METRIC_NAMES)
+                or not set(selected_metric_names).issubset(metrics_by_name)
             ):
                 raise ValueError("The configured evaluation metric set is invalid.")
         except Exception as exc:
@@ -367,7 +363,7 @@ class EvaluationEngine:
                 response_evaluation_id,
                 type(exc).__name__,
             )
-            for metric_name in EVALUATION_METRIC_NAMES:
+            for metric_name in selected_metric_names:
                 if metric_name not in applicable_metric_names:
                     continue
                 self._store_metric_failure(
@@ -378,7 +374,7 @@ class EvaluationEngine:
             self._finish_response(job_id, response_evaluation_id)
             return
 
-        for metric_name in EVALUATION_METRIC_NAMES:
+        for metric_name in selected_metric_names:
             if metric_name not in applicable_metric_names:
                 continue
             self._measure_and_store(
@@ -562,6 +558,10 @@ class EvaluationEngine:
             job = db.get(EvaluationJob, job_id)
             if job is None or job.status not in {"pending", "running"}:
                 return
+            run = db.get(EvaluationRun, job.evaluation_run_id)
+            selected_metric_names = metric_names_for_run(
+                run.metric_names if run is not None else None
+            )
 
             now = datetime.now(timezone.utc)
             pending_metrics = list(
@@ -611,7 +611,7 @@ class EvaluationEngine:
                             ),
                             completed_at=now,
                         )
-                        for metric_name in EVALUATION_METRIC_NAMES
+                        for metric_name in selected_metric_names
                     )
                 statuses_for_response = [
                     metric_result.status

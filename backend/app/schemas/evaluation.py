@@ -77,3 +77,9 @@ class MetricAggregate(BaseModel):
 class EvaluationSummaryResponse(BaseModel):
     evaluation_id: int
     metrics: list[MetricAggregate]
+
+
+class EvaluationMetricCatalogItem(BaseModel):
+    name: str
+    label: str
+    description: str

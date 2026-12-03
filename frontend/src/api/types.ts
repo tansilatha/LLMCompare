@@ -85,6 +85,8 @@ export interface ModelExecution {
   model_name_snapshot: string;
   provider_snapshot: string;
   model_identifier_snapshot: string;
+  pricing_source_snapshot: string | null;
+  pricing_snapshot: Record<string, string | null> | null;
   status: RunStatus;
   total_test_cases: number;
   completed_executions: number;
@@ -98,6 +100,7 @@ export interface EvaluationRun {
   id: number;
   project_id: number;
   dataset_id: number;
+  metric_names: string[] | null;
   status: RunStatus;
   total_test_cases: number;
   total_models: number;
@@ -108,6 +111,12 @@ export interface EvaluationRun {
   started_at: string | null;
   completed_at: string | null;
   model_executions?: ModelExecution[];
+}
+
+export interface EvaluationMetric {
+  name: string;
+  label: string;
+  description: string;
 }
 
 export type EvaluationJobStatus = RunStatus;
@@ -295,6 +304,12 @@ export type MetricAvailabilityStatus =
   | "not_applicable"
   | "missing_data";
 
+export type CostAvailabilityStatus =
+  | "available"
+  | "free"
+  | "not_applicable"
+  | "missing_data";
+
 export interface ModelMetricAggregates {
   classification_status: MetricAvailabilityStatus;
   classification_reason: string | null;
@@ -325,10 +340,20 @@ export interface ModelMetricAggregates {
   prompt_tokens: number | null;
   completion_tokens: number | null;
   total_tokens: number | null;
-  cost_status: MetricAvailabilityStatus;
+  cached_input_tokens: number | null;
+  cache_creation_input_tokens: number | null;
+  reasoning_tokens: number | null;
+  cost_status: CostAvailabilityStatus;
   cost_reason: string | null;
+  input_cost_status: CostAvailabilityStatus;
+  output_cost_status: CostAvailabilityStatus;
+  input_cost: number | null;
+  output_cost: number | null;
+  cached_input_cost: number | null;
+  cache_creation_input_cost: number | null;
+  reasoning_cost: number | null;
   total_cost: number | null;
-  average_successful_cost_status: MetricAvailabilityStatus;
+  average_successful_cost_status: CostAvailabilityStatus;
   average_successful_cost_reason: string | null;
   average_cost_per_successful_request: number | null;
   currency: string;
@@ -336,7 +361,7 @@ export interface ModelMetricAggregates {
 
 export interface EvaluationCostTotal {
   currency: string;
-  status: MetricAvailabilityStatus;
+  status: CostAvailabilityStatus;
   total_cost: number | null;
   model_count: number;
 }
@@ -419,10 +444,14 @@ export interface TestCaseModelResult {
   actual_output: string | null;
   error_code: string | null;
   error_message: string | null;
+  input_cost: number | null;
+  output_cost: number | null;
+  provider_reported_cost: number | null;
   request_cost: number | null;
   cost_currency: string | null;
-  cost_status: "available" | "missing_data";
+  cost_status: CostAvailabilityStatus;
   cost_reason: string | null;
+  cost_source: string | null;
   response_evaluation_status: string | null;
   metrics: TestCaseMetricResult[];
 }

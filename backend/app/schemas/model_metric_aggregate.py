@@ -8,6 +8,12 @@ MetricAvailabilityStatus = Literal[
     "not_applicable",
     "missing_data",
 ]
+CostAvailabilityStatus = Literal[
+    "available",
+    "free",
+    "not_applicable",
+    "missing_data",
+]
 
 
 class ModelMetricAggregateResponse(BaseModel):
@@ -42,10 +48,20 @@ class ModelMetricAggregateResponse(BaseModel):
     prompt_tokens: int | None
     completion_tokens: int | None
     total_tokens: int | None
-    cost_status: MetricAvailabilityStatus
+    cached_input_tokens: int | None
+    cache_creation_input_tokens: int | None
+    reasoning_tokens: int | None
+    cost_status: CostAvailabilityStatus
     cost_reason: str | None
+    input_cost_status: CostAvailabilityStatus
+    output_cost_status: CostAvailabilityStatus
+    input_cost: Decimal | None
+    output_cost: Decimal | None
+    cached_input_cost: Decimal | None
+    cache_creation_input_cost: Decimal | None
+    reasoning_cost: Decimal | None
     total_cost: Decimal | None
-    average_successful_cost_status: MetricAvailabilityStatus
+    average_successful_cost_status: CostAvailabilityStatus
     average_successful_cost_reason: str | None
     average_cost_per_successful_request: Decimal | None
     currency: str
@@ -53,6 +69,6 @@ class ModelMetricAggregateResponse(BaseModel):
 
 class EvaluationCostTotal(BaseModel):
     currency: str
-    status: MetricAvailabilityStatus
+    status: CostAvailabilityStatus
     total_cost: Decimal | None
     model_count: int
